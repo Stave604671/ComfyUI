@@ -1,0 +1,40 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: zhujuan-backend:local
+    container_name: zhujuan-backend
+    restart: unless-stopped
+    environment:
+      - ZHUJUAN_DATA=/data
+      - TZ=Asia/Shanghai
+    volumes:
+      # 数据（SQLite / 备份 / 日志 / 资产）落到 D 盘目录
+      - D:/zhujuan/data:/data
+      # 自动备份目录（可单独挂到别的盘）
+      - D:/zhujuan/backups:/data/backups
+      # 模型目录（后续放 llama.cpp / Strata 用的 GGUF）
+      - D:/zhujuan/models:/models
+    ports:
+      - "${ZHUJUAN_BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  nginx:
+    build:
+      context: .
+      dockerfile: docker/nginx.Dockerfile
+    image: zhujuan-nginx:local
+    container_name: zhujuan-nginx
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_started
+    volumes:
+      - ./web/dist:/usr/share/nginx/html:ro
+    ports:
+      - "${ZHUJUAN_PORT:-8080}:80"

@@ -1,0 +1,12 @@
+# 不需要进镜像的内容
+data/
+models/
+design/
+docs/
+deploy/logs/
+deploy/temp/
+web/node_modules/
+.git/
+__pycache__/
+*.pyc
+.venv/

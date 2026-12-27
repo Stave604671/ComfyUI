@@ -20,6 +20,7 @@
 - `app/`：`config.py` `db.py` `backup.py` `routers/{system,books,settings}.py`
 - `web/`：Svelte 5 + TS + Vite，视图 `NovelView`（完整）/`GraphView`（设定卡+关系+事件）/`EvolveView`/`StudioView`（占位）/`SettingsView`（模型三档切换 + 备份）
 - `deploy/nginx.conf` + `scripts/{start-backend,start-nginx,build-frontend}.ps1`
+- Docker：`docker-compose.yml`（backend + nginx）、`docker/backend.Dockerfile`、`docker/nginx.Dockerfile`、`docker/nginx.docker.conf`；宿主机数据目录 `D:\zhujuan\{data,backups,models,logs}` 挂载进容器（`/data`、`/models`）；端口 8080→nginx、8000→backend（可用 `ZHUJUAN_PORT`/`ZHUJUAN_BACKEND_PORT` 覆盖）；本机非 Docker 启动方式保留作备选
 - 自动备份：保存后记账 → 到期自动/手动/恢复前备份；一次备份含 `app.db`（VACUUM INTO）、`core.json`、`settings.json`、`manifest.json`（SHA-256）
 
 ## M2.1 模型接入设计（3 档，前端主动选择）

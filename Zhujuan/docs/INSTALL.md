@@ -50,7 +50,40 @@ cd ..
 
 > nginx 用 winget 安装后，`scripts\start-nginx.ps1` 会自动定位其安装目录并生成 `deploy\nginx.runtime.conf`。
 
-## 2. 启动
+## 1.5 Docker 方式（推荐，便于迁移 / 自由组合算力）
+
+前置：Docker Desktop（Windows，WSL2 后端）。
+
+目录约定（宿主机用 D 盘独立目录，与源码分离）：
+
+```
+D:\zhujuan\
+  data\        # SQLite app.db（挂到容器 /data）
+  backups\     # 自动备份（挂到容器 /data/backups）
+  models\      # 后续 GGUF 模型（挂到容器 /models）
+  logs\
+```
+
+启动（在 `Zhujuan\` 目录）：
+
+```powershell
+# 首次或改了代码
+docker compose up -d --build
+# 日常
+docker compose up -d
+docker compose ps
+docker compose logs -f backend
+docker compose down          # 停止（数据保留在 D:\zhujuan）
+```
+
+- 前端页面：`http://127.0.0.1:8080`（nginx 静态托管 `web\dist` + 反代 `/api` 到 backend 容器）
+- 端口可改：环境变量 `ZHUJUAN_PORT`（默认 8080）、`ZHUJUAN_BACKEND_PORT`（默认 8000）
+- 前端改了代码要在宿主机重新 `cd web; npm run build`，`web\dist` 是只读挂载进 nginx 的，无需重建镜像
+- 后端改了 `app\` 代码：`docker compose up -d --build backend`
+- 数据迁移：把 `D:\zhujuan\` 整个拷到新机器，改 `docker-compose.yml` 里的挂载路径后 `docker compose up -d` 即可
+- 笔记本容器 + 台式机算力：后端/nginx 可跑在笔记本容器里，模型与 FreeVideo 走台式机的 HTTP 地址（后续在设置页配置）
+
+## 2. 启动（不用 Docker 的本机方式）
 
 ```powershell
 # 终端 A：后端（0.0.0.0:8000，局域网可访问）

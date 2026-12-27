@@ -1,0 +1,92 @@
+# 烛卷 · 安装与部署手册（Windows）
+
+> 适用于把系统装在**台式机或笔记本**上；所有数据在 `data/` 目录，整目录拷走即可迁移。
+
+## 0. 环境组成
+
+| 组件 | 版本 | 用途 |
+|---|---|---|
+| Git for Windows | 2.56+ | 拉代码 |
+| Miniconda | 26.x | 创建 Python 环境 |
+| Python | 3.12（conda 环境 `zhujuan`） | 后端运行时 |
+| uv | 0.14+ | 安装/管理后端依赖 |
+| Node.js LTS | 26.x | 构建前端 `web/dist` |
+| nginx | 1.31+ | 托管前端静态文件 + 反代 `/api` |
+| （后续）llama.cpp `llama-server` | — | 本地文本模型（P2） |
+| （后续）FreeVideo 独立版 0.7.x | — | 本地视频生成（P4） |
+| （可选）Unsloth Desktop | 2026-12-17+ | 本地微调模型（P5，见 DEVPLAN） |
+
+## 1. 首次安装（新机器）
+
+```powershell
+# 1) 基础工具（winget）
+winget install --id Git.Git -e
+winget install --id Anaconda.Miniconda3 -e
+winget install --id OpenJS.NodeJS.LTS -e
+winget install --id nginxinc.nginx -e
+winget install --id astral-sh.uv -e
+
+# 2) 重开终端，让 PATH 生效
+# 3) 创建 Python 3.12 环境
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/msys2
+conda create -n zhujuan python=3.12 -y
+
+# 4) 获取代码
+cd D:\comfyui
+git clone <你的仓库> # 或在已有目录切换分支：git checkout zhujuan
+cd Zhujuan
+
+# 5) 后端依赖（uv）
+uv pip install --python C:\Users\<用户>\miniconda3\envs\zhujuan\python.exe -r pyproject.toml
+
+# 6) 前端依赖与构建
+cd web
+npm install
+npm run build      # 产出 web\dist
+cd ..
+```
+
+> nginx 用 winget 安装后，`scripts\start-nginx.ps1` 会自动定位其安装目录并生成 `deploy\nginx.runtime.conf`。
+
+## 2. 启动
+
+```powershell
+# 终端 A：后端（0.0.0.0:8000，局域网可访问）
+powershell -ExecutionPolicy Bypass -File scripts\start-backend.ps1
+
+# 终端 B：nginx（0.0.0.0:8080，托管 dist + 反代 /api）
+powershell -ExecutionPolicy Bypass -File scripts\start-nginx.ps1
+```
+
+- 本机访问：`http://127.0.0.1:8080`
+- 局域网其他设备：`http://<本机局域网IP>:8080`（`ipconfig` 查看；首次需放行 Windows 防火墙 8080 入站）
+- 开发模式（改前端实时刷新）：`cd web; npm run dev` → `http://<IP>:5173`，`/api` 自动代理到 8000
+
+## 3. 端口与目录
+
+| 项 | 值 |
+|---|---|
+| nginx | 8080 |
+| 后端 API | 8000（仅本机） |
+| SQLite | `data\app.db`（WAL 模式） |
+| 自动备份 | `data\backups\backup-YYYYMMDD-HHMMSS\`（app.db + core.json + manifest.json） |
+| 日志 | `data\logs\` |
+| 模型目录 | `models\` |
+
+## 4. 迁移到另一台电脑（台式机 ↔ 笔记本）
+
+1. 新机器按第 1 节装好环境（Git / Miniconda / Node / nginx / uv）并创建 `zhujuan` 环境、装好依赖、构建 `web\dist`。
+2. 拷贝整个 `Zhujuan\` 目录（必须包含 `data\`；`models\`、渲染产物较大可按需拷）。
+3. 修改 `deploy\nginx.conf` 里的两处路径 `D:/comfyui/Zhujuan/...` 为新路径。
+4. 启动后端 + nginx 即可，数据原样可用。
+5. 备份恢复：设置页 → 选择一个备份 → 恢复（恢复前会自动备份当前状态）。
+
+## 5. 常见问题
+
+- **npm 被 PowerShell 禁止运行脚本**：用 `npm.cmd`，或 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+- **conda 提示 Terms of Service**：执行第 1 节的 `conda tos accept` 三条命令。
+- **8080 被占用**：改 `deploy\nginx.conf` 的 `listen`。
+- **端口不通**：检查 `start-backend.ps1` 是否用 `--host 0.0.0.0`，以及防火墙。
+- **旧版 Python 窗口残留**：用 `Get-Process python | Stop-Process` 后重启。

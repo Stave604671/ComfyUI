@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+# Node
+web/node_modules/
+web/dist/
+# data & runtime
+data/
+deploy/logs/
+deploy/temp/
+deploy/nginx.runtime.conf
+# models
+models/
+# local
+*.log
+.DS_Store

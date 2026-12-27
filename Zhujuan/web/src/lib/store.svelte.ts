@@ -7,6 +7,7 @@ export const app = $state({
   chapterId: null as number | null,
   view: 'novel' as 'novel' | 'graph' | 'evolve' | 'studio' | 'settings',
   toast: '' as string,
+  sidebarOpen: false,
 })
 
 export function toast(msg: string) {

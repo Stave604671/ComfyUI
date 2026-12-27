@@ -77,6 +77,7 @@ docker compose down          # 停止（数据保留在 D:\zhujuan）
 ```
 
 - 前端页面：`http://127.0.0.1:8080`（nginx 静态托管 `web\dist` + 反代 `/api` 到 backend 容器）
+- **局域网访问**：容器已把 8080/8000 绑定到 `0.0.0.0`，其他设备（手机/平板/另一台电脑）直接访问 `http://<本机局域网IP>:8080`（`ipconfig` 查看，如 `192.168.1.14`）。若系统防火墙开启，需放行入站 TCP 8080（管理员 PowerShell：`New-NetFirewallRule -DisplayName "Zhujuan 8080" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow`）。手机浏览器会自动适配：侧栏变为抽屉（左上角 ☰ 打开/点击章节自动收起），编辑区和按钮加大，符合移动端触控。
 - 端口可改：环境变量 `ZHUJUAN_PORT`（默认 8080）、`ZHUJUAN_BACKEND_PORT`（默认 8000）
 - 前端改了代码要在宿主机重新 `cd web; npm run build`，`web\dist` 是只读挂载进 nginx 的，无需重建镜像
 - 后端改了 `app\` 代码：`docker compose up -d --build backend`

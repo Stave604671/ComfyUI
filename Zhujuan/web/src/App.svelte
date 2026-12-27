@@ -19,10 +19,13 @@
 </script>
 
 <div class="topbar">
+  {#if app.view === 'novel' || app.view === 'graph'}
+    <button class="menu-btn" title="目录" onclick={() => (app.sidebarOpen = !app.sidebarOpen)}>☰</button>
+  {/if}
   <div class="brand">烛卷<small>ZHUJUAN</small></div>
   <div class="nav">
     {#each views as v}
-      <button class:active={app.view === v.key} onclick={() => (app.view = v.key)}>{v.label}</button>
+      <button class:active={app.view === v.key} onclick={() => { app.view = v.key; app.sidebarOpen = false }}>{v.label}</button>
     {/each}
   </div>
   <div class="spacer"></div>
@@ -34,6 +37,10 @@
     </select>
   {/if}
 </div>
+
+{#if app.sidebarOpen}
+  <div class="backdrop" onclick={() => (app.sidebarOpen = false)}></div>
+{/if}
 
 <div class="body">
   {#if app.view === 'novel'}

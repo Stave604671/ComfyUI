@@ -47,6 +47,7 @@
 
   function edit(e: Entity) {
     editing = e
+    app.sidebarOpen = false
     const c = e.card || {}
     form = {
       name: e.name, kind: e.kind,
@@ -121,7 +122,7 @@
   }
 </script>
 
-<div class="sidebar">
+<div class="sidebar" class:open={app.sidebarOpen}>
   <div class="head">设定卡</div>
   <div class="list">
     <div class="tabs" style="margin-bottom:6px">
@@ -146,7 +147,7 @@
 
 <main class="main">
   <div class="view">
-    <div class="grid" style="grid-template-columns: minmax(300px, 420px) 1fr; align-items:start">
+    <div class="grid graph-grid">
       <div class="card">
         <h3 style="margin-top:0">{editing ? `编辑：${editing.name}` : `新建${kinds.find(k => k.key === activeKind)?.label}`}</h3>
         <div class="kv">

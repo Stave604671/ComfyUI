@@ -73,6 +73,7 @@
     if (dirty) saveNow()
     current = ch
     app.chapterId = ch.id
+    app.sidebarOpen = false
     draftTitle = ch.title
     draftContent = ch.content
     dirty = false
@@ -221,7 +222,7 @@
     </div>
   </div>
 {:else}
-  <aside class="sidebar">
+  <aside class="sidebar" class:open={app.sidebarOpen}>
     <div class="head">
       <button class="ghost" class:active={sidebarTab === 'chapters'} onclick={() => (sidebarTab = 'chapters')}>章节</button>
       <button class="ghost" class:active={sidebarTab === 'outline'} onclick={() => (sidebarTab = 'outline')}>大纲</button>

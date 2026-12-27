@@ -80,7 +80,14 @@ docker compose down          # 停止（数据保留在 D:\zhujuan）
 - 端口可改：环境变量 `ZHUJUAN_PORT`（默认 8080）、`ZHUJUAN_BACKEND_PORT`（默认 8000）
 - 前端改了代码要在宿主机重新 `cd web; npm run build`，`web\dist` 是只读挂载进 nginx 的，无需重建镜像
 - 后端改了 `app\` 代码：`docker compose up -d --build backend`
-- 数据迁移：把 `D:\zhujuan\` 整个拷到新机器，改 `docker-compose.yml` 里的挂载路径后 `docker compose up -d` 即可
+- 数据迁移（两种都行）：
+  1. **整目录拷**：把 `D:\zhujuan\` 整个拷到新机器，改 `docker-compose.yml` 里的挂载路径后 `docker compose up -d`。
+  2. **SQL 包迁移（推荐，前端可点）**：
+     - 旧环境：设置页 → 「立即备份」/「导出 SQL 包」，会生成 `schema.sql` + `tables/*.sql` + `all.sql` 的 zip（`/api/backup/export-sql` 或某次备份的「下载 SQL」）。
+     - 新环境：二选一
+       - 启动后到设置页 → 「导入 SQL 包」上传 zip（导入前会自动备份当前库）；
+       - 或把 zip 放进 `D:\zhujuan\import\`（或解压出 `schema.sql`+`tables/` 放进去），`docker compose up -d`。容器里已设置 `ZHUJUAN_IMPORT_SQL=/import`，库为空时会自动导入；库已有数据则跳过（不会覆盖）。
+     - 也可以直接跑：`docker run --rm -v D:/zhujuan/import:/import:ro -e ZHUJUAN_IMPORT_SQL=/import zhujuan-backend:local ...`（启动时自动执行，无需手工命令）。
 - 笔记本容器 + 台式机算力：后端/nginx 可跑在笔记本容器里，模型与 FreeVideo 走台式机的 HTTP 地址（后续在设置页配置）
 
 ## 2. 启动（不用 Docker 的本机方式）

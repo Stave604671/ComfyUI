@@ -16,6 +16,7 @@ from .routers import books, settings, system
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
     db.init_db()
+    backup.maybe_import_on_startup()
     yield
 
 

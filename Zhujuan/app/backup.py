@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import threading
@@ -11,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import BACKUPS, DB_PATH, ensure_dirs, load_settings
-from . import db
+from . import db, sql_dump
 
 _lock = threading.Lock()
 _last_save = 0.0
@@ -111,17 +112,97 @@ def run_backup(reason: str = "manual") -> dict:
         if settings_path.is_file():
             shutil.copy2(settings_path, target / "settings.json")
 
+        # 3.5) SQL 导出（schema.sql + tables/*.sql + all.sql，便于新环境按 SQL 初始化）
+        try:
+            sql_info = sql_dump.dump_to_dir(target / "sql")
+        except Exception:
+            sql_info = {"dir": "", "files": []}
+
         # 4) 清单
         manifest = {
             "version": 1,
             "created_at": db.now(),
             "reason": reason,
             "files": {p.name: {"bytes": p.stat().st_size, "sha256": _sha256(p)} for p in sorted(target.iterdir()) if p.is_file()},
+            "sql_files": sql_info.get("files", []),
             "tables": {k: len(v) for k, v in core["tables"].items()},
         }
         (target / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         removed = prune(root)
         return {"dir": str(target), "name": target.name, "manifest": manifest, "pruned": removed}
+
+
+def backup_sql_dir(name: str) -> Path:
+    d = backup_root() / name / "sql"
+    if not d.is_dir():
+        # 旧备份没有 sql 目录时，按当前库现场导出一份
+        sql_dump.dump_to_dir(d)
+    return d
+
+
+def export_sql_zip(name: str = "") -> Path:
+    """把某次备份的 SQL 目录打成 zip，供设置页下载；name 为空则现场导出一份最新库。"""
+    exports = backup_root() / "_exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    if name:
+        src = backup_sql_dir(name)
+    else:
+        src = exports / f"sql-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        sql_dump.dump_to_dir(src)
+    zip_path = exports / (src.name if src.name.startswith("sql-") else f"sql-{src.parent.name}") 
+    zip_path = zip_path.with_suffix(".zip")
+    sql_dump.zip_dir(src, zip_path)
+    return zip_path
+
+
+def import_sql_zip(zip_path: Path) -> dict:
+    """导入 SQL 压缩包：先备份当前库，再清空业务表并按 SQL 重建。"""
+    run_backup("before-sql-import")
+    tmp = backup_root() / "_imports" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    sql_dump.extract_zip(zip_path, tmp)
+    result = sql_dump.import_from_dir(tmp)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return result
+
+
+def import_sql_path(path: str) -> dict:
+    """启动时/脚本导入：path 可以是 .sql 文件、含 all.sql 的目录，或 zip 包。"""
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(path)
+    if p.suffix.lower() == ".zip":
+        return import_sql_zip(p)
+    return sql_dump.import_from_dir(p)
+
+
+def maybe_import_on_startup() -> dict | None:
+    """环境变量 ZHUJUAN_IMPORT_SQL 指定 SQL 文件/目录/zip：库为空时自动导入（容器首次启动迁移用）。"""
+    raw = (os.environ.get("ZHUJUAN_IMPORT_SQL") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.exists():
+        return {"skipped": True, "reason": f"not found: {raw}"}
+    if p.is_dir():
+        has_sql = (p / "all.sql").is_file() or (p / "schema.sql").is_file() or any(p.glob("*.zip"))
+        # 也允许把 zip 放在目录里；若只有零个文件就跳过
+        if not has_sql:
+            return {"skipped": True, "reason": "no sql/zip in import dir"}
+        if not (p / "all.sql").is_file() and not (p / "schema.sql").is_file():
+            zips = sorted(p.glob("*.zip"))
+            p = zips[0]
+    counts = sql_dump._counts()
+    if counts.get("projects", 0) > 0:
+        return {"skipped": True, "reason": "database not empty", "projects": counts["projects"]}
+    if p.suffix.lower() == ".zip":
+        tmp = backup_root() / "_imports" / ("startup-" + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        sql_dump.extract_zip(p, tmp)
+        result = sql_dump.import_from_dir(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
+    else:
+        result = sql_dump.import_from_dir(p)
+    result["startup_import"] = True
+    return result
 
 
 def list_backups() -> list[dict]:

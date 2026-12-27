@@ -7,6 +7,8 @@
   let backups = $state<BackupItem[]>([])
   let backupDir = $state('')
   let busy = $state(false)
+  let importing = $state(false)
+  let fileInput = $state<HTMLInputElement | null>(null)
 
   onMount(load)
 
@@ -47,6 +49,30 @@
     settings = await api.put<Settings>('/settings', settings)
     toast('设置已保存')
     await load()
+  }
+
+  async function downloadSql(name = '') {
+    try {
+      const r = await api.post<{ url: string; name: string }>(name ? `/backup/${encodeURIComponent(name)}/sql-zip` : '/backup/export-sql', {})
+      window.open(r.url, '_blank')
+      toast('SQL 包已生成：' + r.name)
+    } catch (e) { toast('导出失败：' + (e as Error).message) }
+  }
+
+  async function onPickSql(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    const f = input.files?.[0]
+    if (!f) return
+    if (!confirm(`用 ${f.name} 里的 SQL 覆盖当前全部数据？导入前会自动备份当前库。`)) { input.value = ''; return }
+    importing = true
+    try {
+      const fd = new FormData()
+      fd.append('file', f)
+      const res = await fetch('/api/backup/import-sql', { method: 'POST', body: fd })
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText)
+      toast('SQL 导入完成')
+      await load()
+    } catch (err) { toast('导入失败：' + (err as Error).message) } finally { importing = false; input.value = '' }
   }
 
   function fmtBytes(n: number) {
@@ -90,8 +116,14 @@
       <div class="card" style="margin-top:16px">
         <div class="row" style="justify-content:space-between">
           <h3 style="margin:0">自动本地备份</h3>
-          <button class="primary" disabled={busy} onclick={runBackup}>{busy ? '备份中…' : '立即备份'}</button>
+          <div class="row">
+            <button disabled={busy} onclick={runBackup}>{busy ? '备份中…' : '立即备份'}</button>
+            <button onclick={() => downloadSql('')} title="导出当前库为 schema.sql + tables/*.sql 的 zip">导出 SQL 包</button>
+            <button disabled={importing} onclick={() => fileInput?.click()}>{importing ? '导入中…' : '导入 SQL 包'}</button>
+            <input type="file" accept=".zip" bind:this={fileInput} onchange={onPickSql} style="display:none" />
+          </div>
         </div>
+        <p class="muted">「导出 SQL 包」可把整库导成 SQL 文件（schema.sql + tables/*.sql + all.sql）；在新环境「导入 SQL 包」，或首次启动容器时用环境变量 <code>ZHUJUAN_IMPORT_SQL</code> 自动读入。</p>
         <p class="muted">备份目录：{backupDir}</p>
         <div class="row" style="margin:10px 0">
           <label class="row"><input type="checkbox" bind:checked={settings.backup.enabled} style="width:auto" /> 启用自动备份</label>
@@ -116,7 +148,10 @@
                 <b>{b.name}</b>
                 <div class="muted">{b.created_at.slice(0, 19).replace('T', ' ')} · {b.reason} · {fmtBytes(b.bytes)}</div>
               </div>
-              <button onclick={() => restore(b.name)}>恢复</button>
+              <div class="row">
+                <button onclick={() => downloadSql(b.name)}>下载 SQL</button>
+                <button onclick={() => restore(b.name)}>恢复</button>
+              </div>
             </div>
           {/each}
         {/if}

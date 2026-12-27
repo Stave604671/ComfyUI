@@ -9,6 +9,9 @@ services:
     environment:
       - ZHUJUAN_DATA=/data
       - TZ=Asia/Shanghai
+      # 迁移用：把导出的 SQL 包放到 D:/zhujuan/import/ 下（或解压后的 sql 目录），
+      # 库为空时首次启动会自动导入；已有数据则跳过。也可留空不用。
+      - ZHUJUAN_IMPORT_SQL=/import
     volumes:
       # 数据（SQLite / 备份 / 日志 / 资产）落到 D 盘目录
       - D:/zhujuan/data:/data
@@ -16,6 +19,8 @@ services:
       - D:/zhujuan/backups:/data/backups
       # 模型目录（后续放 llama.cpp / Strata 用的 GGUF）
       - D:/zhujuan/models:/models
+      # 迁移用 SQL 包目录（只读）：放 sql 导出 zip 或解压后的 schema.sql+tables/
+      - D:/zhujuan/import:/import:ro
     ports:
       - "${ZHUJUAN_BACKEND_PORT:-8000}:8000"
     healthcheck:

@@ -28,7 +28,7 @@
 
 | 档位 | 模型 | 引擎 | 上下文 | 显存 | 用途 |
 |---|---|---|---|---|---|
-| `qwen3.5-9b`（默认） | Qwen3.5-9B Q5_K_M | llama.cpp | 16384 | ~8GB | 日常推演、5 候选、抽取 |
+| `qwen3.5-9b`（默认） | Qwen3.5-9B Q5_K_M（6.13GB）+ mmproj-F16（多模态，0.86GB） | llama.cpp | 16384 | ~8GB（+KV 约 2–3GB） | 日常推演、5 候选、抽取；已下载到 `D:\zhujuan\models\` |
 | `qwen3.8-27b`（备用权重） | Qwen3.8-27B Q3_K_M/IQ4_XS | llama.cpp | 8192 | ~12–14GB | 高质量大纲/复盘/判官 |
 | `qwen4-35b-a3b`（实验） | Qwen4-35B-A3B 本地量化 | **Strata** | 1048576 | 按你的 Strata 配置 | 1M 长上下文 |
 | 无审查（可选扩展） | Qwen3.5-9B-abliterated | llama.cpp | 16384 | ~8GB | 黑暗/冲突剧情少被拒 |

@@ -114,7 +114,16 @@ powershell -ExecutionPolicy Bypass -File scripts\start-nginx.ps1
 | SQLite | `data\app.db`（WAL 模式） |
 | 自动备份 | `data\backups\backup-YYYYMMDD-HHMMSS\`（app.db + core.json + manifest.json） |
 | 日志 | `data\logs\` |
-| 模型目录 | `models\` |
+| 模型目录 | `D:\zhujuan\models\`（容器内 `/models`）：`Qwen3.5-9B-Q5_K_M.gguf`（主模型 6.13GB）、`mmproj-F16.gguf`（多模态投影 0.86GB） |
+
+### 模型下载（ModelScope，unsloth/Qwen3.5-9B-GGUF）
+
+```powershell
+curl.exe -L -C - -o D:\zhujuan\models\Qwen3.5-9B-Q5_K_M.gguf "https://modelscope.cn/models/unsloth/Qwen3.5-9B-GGUF/resolve/master/Qwen3.5-9B-Q5_K_M.gguf"
+curl.exe -L -C - -o D:\zhujuan\models\mmproj-F16.gguf "https://modelscope.cn/models/unsloth/Qwen3.5-9B-GGUF/resolve/master/mmproj-F16.gguf"
+```
+
+其他可选量化：Q4_K_M（5.29GB，更省显存）、Q6_K（6.95GB，更高质量）、Q8_0（8.87GB）；mmproj 用于图文/视频理解输入。
 
 ## 4. 迁移到另一台电脑（台式机 ↔ 笔记本）
 

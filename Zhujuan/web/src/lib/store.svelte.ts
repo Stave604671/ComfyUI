@@ -5,7 +5,7 @@ export const app = $state({
   projects: [] as Project[],
   projectId: null as number | null,
   chapterId: null as number | null,
-  view: 'novel' as 'novel' | 'graph' | 'evolve' | 'studio' | 'settings',
+  view: 'novel' as 'novel' | 'quick' | 'graph' | 'evolve' | 'studio' | 'settings',
   toast: '' as string,
   sidebarOpen: false,
 })

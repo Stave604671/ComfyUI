@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +32,8 @@ STRATA_PROFILE_DIR = Path(os.environ.get(
     "ZHUJUAN_STRATA_PROFILES", Path(os.environ.get("LOCALAPPDATA", "")) / "Strata" / "launch"))
 
 LLAMA_PORT = int(os.environ.get("ZHUJUAN_LLAMA_PORT", "8081"))
+FV_ROOT = Path(os.environ.get("ZHUJUAN_FREEVIDEO_ROOT", r"D:\comfyui\FreeVideo"))
+FV_PORT = int(os.environ.get("ZHUJUAN_FREEVIDEO_PORT", "8188"))
 STRATA_PROFILES = {16384: "compact-16k", 131072: "compact-128k", 262144: "compact-256k"}
 
 # llama.cpp 可启动的本地模型（qwen3.8-27b 暂未下载）
@@ -51,6 +55,15 @@ STATE: dict = {
     "agent_started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
 }
 _GPU_LOW_SINCE = [0.0]
+
+FV_LOCK = threading.RLock()
+FV_STATE: dict = {
+    "controller": None,
+    "last_start": None,
+    "last_stop": None,
+    "last_error": None,
+    "released_at": None,
+}
 
 
 # ---------------------------------------------------------------- GPU 采集
@@ -306,6 +319,212 @@ def status() -> dict:
         }
 
 
+# ---------------------------------------------------------------- FreeVideo
+def _fv_token() -> str:
+    try:
+        return (FV_ROOT / "agent" / "token").read_text(encoding="ascii").strip()
+    except OSError:
+        return ""
+
+
+def _fv_service_alive() -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{FV_PORT}/freevideo/service", timeout=2) as resp:
+            return json.loads(resp.read().decode("utf-8")).get("service") == "freevideo-pages"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _fv_pid() -> int | None:
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, timeout=8,
+                             creationflags=_no_window()).stdout
+    except Exception:  # noqa: BLE001
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[3] == "LISTENING" and parts[1].endswith(f":{FV_PORT}"):
+            try:
+                return int(parts[4])
+            except ValueError:
+                continue
+    return None
+
+
+def _fv_api(method: str, path: str, payload: dict | None = None, timeout: float = 60.0) -> dict:
+    """调用 FreeVideo Agent API（只走本机 127.0.0.1，带 token）。"""
+    token = _fv_token()
+    if not token:
+        return {"ok": False, "error": "FreeVideo token 尚未生成（服务未就绪）"}
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"http://127.0.0.1:{FV_PORT}/freevideo/agent/v1{path}", data=data,
+                                 method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return {"ok": True, "status": resp.status, "data": json.loads(raw) if raw else {}}
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            return {"ok": False, "status": exc.code, "error": json.loads(raw)}
+        except ValueError:
+            return {"ok": False, "status": exc.code, "error": raw[:500]}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
+def _fv_machine() -> dict:
+    try:
+        machine = json.loads((FV_ROOT / "machine.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return machine if isinstance(machine, dict) else {}
+
+
+def fv_status() -> dict:
+    machine = _fv_machine()
+    installed = bool(machine.get("ready"))
+    alive = _fv_service_alive()
+    with FV_LOCK:
+        result = {
+            "ok": True,
+            "root": str(FV_ROOT),
+            "port": FV_PORT,
+            "installed": installed,
+            "running": alive,
+            "pid": _fv_pid() if alive else None,
+            "url": f"http://127.0.0.1:{FV_PORT}",
+            "last_start": FV_STATE["last_start"],
+            "last_stop": FV_STATE["last_stop"],
+            "last_error": FV_STATE["last_error"],
+            "released_at": FV_STATE["released_at"],
+        }
+    if not installed:
+        result["problem"] = "FreeVideo 尚未安装完成（machine.json ready=false）"
+        return result
+    if not alive:
+        result["problem"] = None
+        return result
+    api = _fv_api("GET", "", timeout=10)
+    if api.get("ok"):
+        caps = api.get("data") or {}
+        result["ready"] = bool(caps.get("ready", True))
+        result["problem"] = caps.get("problem")
+        result["queue"] = caps.get("queue")
+        result["features"] = {k: caps.get(k) for k in ("fast_mode", "fast", "continuation", "voice") if k in caps}
+        result["limits"] = caps.get("limits")
+        result["quality"] = caps.get("quality")
+        result["version"] = caps.get("version")
+        result["device"] = caps.get("device")
+        result["token_ready"] = True
+    else:
+        result["ready"] = False
+        result["problem"] = str(api.get("error"))[:300]
+        result["token_ready"] = bool(_fv_token())
+    return result
+
+
+def fv_start() -> dict:
+    with FV_LOCK:
+        if _fv_service_alive():
+            return dict(fv_status(), ok=True, already=True)
+        machine = _fv_machine()
+        if not machine.get("ready"):
+            return {"ok": False, "error": "FreeVideo 尚未安装完成（machine.json ready=false）"}
+        if not (FV_ROOT / "freevideo_engine" / "page_service.py").is_file():
+            return {"ok": False, "error": f"找不到 FreeVideo 源码：{FV_ROOT}"}
+        if str(FV_ROOT) not in sys.path:
+            sys.path.insert(0, str(FV_ROOT))
+        try:
+            import importlib
+            comfy_service = importlib.import_module("freevideo_engine.comfy_service")
+            comfy_bridge = importlib.import_module("freevideo_engine.comfy_bridge")
+            comfy_environment = importlib.import_module("freevideo_engine.comfy_environment")
+            processes = importlib.import_module("freevideo_engine.processes")
+            root, info = comfy_bridge.installation(str(FV_ROOT), dict(os.environ, FREEVIDEO_HOME=str(FV_ROOT)))
+            # 首次启动时 prepare_page 会建 envs/page（约 90 MB，需联网）；之后直接用现成的
+            notes: list[str] = []
+            record = comfy_service.install(FV_ROOT, FV_ROOT, info, FV_PORT,
+                                           out=lambda *a, **k: notes.append(" ".join(map(str, a))))
+            command = processes.module_command(
+                "freevideo_engine.page_service", "--base", record["root"],
+                "--listen", "127.0.0.1", "--port", str(FV_PORT),
+                python=record["python"], source=record["source"],
+            )
+            env = comfy_environment.isolated_environment(str(FV_ROOT), str(FV_ROOT))
+            env = comfy_environment.configure_pages(env)
+            env.update(PYTHONPATH=str(FV_ROOT), PYTHONUTF8="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            env["FREEVIDEO_HOME"] = str(FV_ROOT)
+            log = _log_path("freevideo-page")
+            log_f = open(log, "w", encoding="utf-8", errors="replace")
+            proc = subprocess.Popen(command, cwd=str(FV_ROOT), env=env, stdin=subprocess.DEVNULL, stdout=log_f,
+                                    stderr=subprocess.STDOUT, creationflags=_no_window() | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            log_f.close()
+        except Exception as exc:  # noqa: BLE001
+            FV_STATE["last_error"] = f"{type(exc).__name__}: {exc}"
+            return {"ok": False, "error": FV_STATE["last_error"]}
+        deadline = time.time() + 240
+        ready = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            if _fv_service_alive() and _fv_token():
+                api = _fv_api("GET", "", timeout=10)
+                if api.get("ok"):
+                    ready = True
+                    break
+            time.sleep(1)
+        if not ready:
+            tail = ""
+            try:
+                tail = log.read_text(encoding="utf-8", errors="replace")[-1200:]
+            except OSError:
+                pass
+            try:
+                if proc.poll() is None:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10,
+                                   creationflags=_no_window())
+            except Exception:  # noqa: BLE001
+                pass
+            FV_STATE["last_error"] = "FreeVideo 页面服务启动超时或退出" + (("：" + tail) if tail else "")
+            return {"ok": False, "error": FV_STATE["last_error"], "log_tail": tail}
+        FV_STATE["last_start"] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": proc.pid}
+        FV_STATE["last_error"] = None
+        return dict(fv_status(), ok=True)
+
+
+def fv_stop(reason: str = "user") -> dict:
+    with FV_LOCK:
+        pid = _fv_pid()
+        if not pid:
+            return {"ok": True, "stopped": False, "reason": "not running"}
+        try:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=15,
+                           creationflags=_no_window())
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        deadline = time.time() + 15
+        while time.time() < deadline and _fv_service_alive():
+            time.sleep(0.5)
+        FV_STATE["last_stop"] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "reason": reason, "pid": pid}
+        return {"ok": True, "stopped": True, "pid": pid}
+
+
+def fv_release() -> dict:
+    if not _fv_service_alive():
+        return {"ok": True, "released": False, "reason": "FreeVideo 服务未运行", **fv_status()}
+    api = _fv_api("POST", "/gpu/release", {}, timeout=60)
+    if not api.get("ok"):
+        return {"ok": False, "error": api.get("error"), "released": False}
+    data = api.get("data") or {}
+    if data.get("released"):
+        FV_STATE["released_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return {"ok": True, **data}
+
+
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # 安静一点
@@ -357,8 +576,62 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             self._send(502, {"error": f"引擎请求失败：{exc}"})
 
+    def _fv_proxy(self, method: str, raw: bytes | None = None) -> None:
+        """把 /freevideo/api/* 流式转发到本机 FreeVideo Agent API（带私有 token，不透传）。"""
+        token = _fv_token()
+        if not token:
+            self._send(503, {"ok": False, "error": "FreeVideo token 尚未生成（服务未就绪）"})
+            return
+        if not _fv_service_alive():
+            self._send(503, {"ok": False, "error": "FreeVideo 服务未运行"})
+            return
+        rest = self.path.split("?", 1)
+        tail = rest[0][len("/freevideo/api/"):]
+        target = "/freevideo/agent/" + tail + (("?" + rest[1]) if len(rest) > 1 else "")
+        headers = {"Authorization": f"Bearer {token}", "Accept": self.headers.get("Accept") or "*/*"}
+        ctype = self.headers.get("Content-Type")
+        if ctype:
+            headers["Content-Type"] = ctype
+        rng = self.headers.get("Range")
+        if rng:
+            headers["Range"] = rng
+        idem = self.headers.get("Idempotency-Key")
+        if idem:
+            headers["Idempotency-Key"] = idem
+        if raw is not None:
+            headers["Content-Length"] = str(len(raw))
+        conn = http.client.HTTPConnection("127.0.0.1", FV_PORT, timeout=700)
+        try:
+            conn.request(method, target, body=raw, headers=headers)
+            resp = conn.getresponse()
+            self.send_response(resp.status)
+            for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges",
+                         "Content-Disposition", "Cache-Control", "ETag", "Last-Modified"):
+                value = resp.getheader(name)
+                if value:
+                    self.send_header(name, value)
+            self.end_headers()
+            if method != "HEAD":
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        break
+        except Exception as exc:  # noqa: BLE001
+            self._send(502, {"ok": False, "error": f"FreeVideo 代理请求失败：{exc}"})
+        finally:
+            conn.close()
+
     def do_GET(self):  # noqa: N802
-        if self.path.startswith("/status"):
+        if self.path.startswith("/freevideo/api/"):
+            self._fv_proxy("GET")
+        elif self.path.startswith("/freevideo/status"):
+            self._send(200, fv_status())
+        elif self.path.startswith("/status"):
             self._send(200, status())
         elif self.path.startswith("/gpu"):
             gpu = read_gpu()
@@ -371,6 +644,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
     def do_POST(self):  # noqa: N802
+        if self.path.startswith("/freevideo/api/"):
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n) if n > 0 else b""
+            except ValueError:
+                raw = b""
+            self._fv_proxy("POST", raw)
+            return
         if self.path.startswith("/v1/"):
             try:
                 n = int(self.headers.get("Content-Length", "0"))
@@ -380,7 +661,16 @@ class Handler(BaseHTTPRequestHandler):
             self._proxy("POST", raw)
             return
         body = self._body()
-        if self.path.startswith("/start"):
+        if self.path.startswith("/freevideo/start"):
+            result = fv_start()
+            self._send(200 if result.get("ok") else 500, result)
+        elif self.path.startswith("/freevideo/stop"):
+            result = fv_stop(body.get("reason") or "user")
+            self._send(200 if result.get("ok") else 500, result)
+        elif self.path.startswith("/freevideo/release"):
+            result = fv_release()
+            self._send(200 if result.get("ok") else 500, result)
+        elif self.path.startswith("/start"):
             engine = body.get("engine") or "llama"
             with LOCK:
                 cur = STATE["running"]

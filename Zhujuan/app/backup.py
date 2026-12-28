@@ -19,7 +19,7 @@ _last_save = 0.0
 
 CORE_TABLES = [
     "projects", "volumes", "chapters", "chapter_versions", "outline_nodes",
-    "entities", "relations", "events",
+    "entities", "relations", "events", "quick_runs",
 ]
 
 

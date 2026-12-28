@@ -128,6 +128,26 @@ powershell -ExecutionPolicy Bypass -File scripts\start-agent.ps1
 - `Qwen4-35B-A3B` 走本机 Strata 引擎（`D:\Strata`，模型 `D:\Strata\models\qwen4-35b-a3b`），默认 256K 上下文，另有 16K/128K 可选；体积大、可能吃满 CPU，按需手动启动。
 - 「工具模式」默认开启：后端调模型前会按当前上下文的 70% 做 harness 式压缩（把较早对话压成一条「前情摘要」，保留 system 与最近 6 条），避免越界报错。
 - 宿主代理也可直接调试：`GET http://127.0.0.1:8765/status`、`/gpu`；`POST /start`、`/stop`、`/auto-unload`。
+- **模型健康测试**：设置页每个可用模型卡有「载入并测试」按钮（`POST /api/model/health`）：必要时自动启动（或先卸掉别的档位再启动），再发一句短提示确认能回复，返回耗时与回复；切换/生成视频前不必手动反复启停。
+- 改过 `scripts\host_agent.py` 后记得重启宿主代理，新路由才会生效。
+
+## 2.6 FreeVideo（视频）与快速生成
+
+方案 A：用独立版 **FreeVideo**（Apache-2.0，源码 `D:\comfyui\FreeVideo`，模型 MiniMax H3，质量 `light`），由宿主代理代管，后端容器不直接碰 8188 端口和 GPU 进程。
+
+```powershell
+# 1) 首次安装（已做过可跳过；完成后 FreeVideo\machine.json 的 ready 为 true）
+powershell -ExecutionPolicy Bypass -File D:\comfyui\FreeVideo\freevideo.ps1 setup --yes --accept-model-license --no-launch --plain --root D:\comfyui\FreeVideo
+# 2) 重启宿主代理（包含 /freevideo/* 路由的新版本）
+powershell -ExecutionPolicy Bypass -File scripts\start-agent.ps1
+```
+
+- 宿主代理 FreeVideo 接口（仅本机 127.0.0.1:8765）：`GET /freevideo/status`、`POST /freevideo/start|stop|release`、`/freevideo/api/<rest>` 流式转发到 `127.0.0.1:8188/freevideo/agent/v1/<rest>`（自动带 `FreeVideo\agent\token`，不透传）。
+- 后端接口：`GET /api/video/status`、`POST /api/video/{start,stop,release}`、`POST /api/video/demo` + `GET /api/video/demo/{run_id}`（设置页 demo 测试，默认 512×288 / 1.625 秒 / light）、`GET /api/video/file/{day}/{run}` 与 `/api/video/thumbnail/{day}/{run}`（带 Range 流式播放作品文件）；快速生成：`POST /api/quick/plan`、`GET /api/quick`、`GET|PUT|DELETE /api/quick/{id}`、`POST /api/quick/{id}/video`、`POST /api/quick/{id}/save`。
+- 单通道 GPU：`app/video_runner.py` 的 `GPU_LOCK` 串行化视频任务；生成视频或启动视频服务前会先卸载文本模型（`model_manager.stop`）；文本模型启动前会让 FreeVideo 先 `POST /gpu/release`。启动视频服务的首次会由 FreeVideo 自己准备页面环境 `FreeVideo\envs\page`（约 90MB，需联网），之后启动很快。
+- 设置页「视频模型（FreeVideo）」卡：显示安装/服务/就绪状态与问题；「载入视频模型」= 启动页面服务并等 Agent 就绪（模型在首次生成时进显存），「卸载显存」= 调 `/gpu/release`，「停止服务」= 结束 8188 进程；下方「Demo 测试生成」可输入提示词生成一条测试短片并直接在页内播放。
+- 「快速生成」页（顶部导航）：写一段故事 → 文本模型输出实体设定卡 + 关系 + 分镜（严格 JSON，失败自动重试一次）→ 可编辑 → 「生成视频」按镜头批量 `generate` 再 `assemble` 合成 → 完成可播放，并可「保存为作品」（建项目/第一卷/第一章/实体/关系，写回 `quick_runs.project_id`）。历史记录在右侧列表，可重新打开或删除（生成中删除会取消 FreeVideo 任务）。
+- 配置项在 `data\settings.json` 的 `video`（`root`/`port`/`quality`/`aspect`/`shot_seconds`/`quick_shots`/`demo_*`/`release_after`），有默认值不用手写。
 
 ## 3. 端口与目录
 
@@ -136,6 +156,7 @@ powershell -ExecutionPolicy Bypass -File scripts\start-agent.ps1
 | nginx | 8080 |
 | 后端 API | 8000（仅本机） |
 | SQLite | `data\app.db`（WAL 模式） |
+| FreeVideo 页面服务 | 8188（仅 127.0.0.1，由宿主代理启停） |
 | 自动备份 | `data\backups\backup-YYYYMMDD-HHMMSS\`（app.db + core.json + manifest.json） |
 | 日志 | `data\logs\` |
 | 模型目录 | `D:\zhujuan\models\`（容器内 `/models`）：`Qwen3.5-9B-Q5_K_M.gguf`（主模型 6.13GB）、`mmproj-F16.gguf`（多模态投影 0.86GB） |

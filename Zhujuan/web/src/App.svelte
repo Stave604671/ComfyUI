@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { app, loadProjects } from './lib/store.svelte'
   import NovelView from './views/NovelView.svelte'
+  import QuickView from './views/QuickView.svelte'
   import GraphView from './views/GraphView.svelte'
   import EvolveView from './views/EvolveView.svelte'
   import StudioView from './views/StudioView.svelte'
@@ -9,6 +10,7 @@
 
   const views = [
     { key: 'novel', label: '创作台' },
+    { key: 'quick', label: '快速生成' },
     { key: 'graph', label: '图谱台' },
     { key: 'evolve', label: '演化台' },
     { key: 'studio', label: '片场' },
@@ -45,6 +47,8 @@
 <div class="body">
   {#if app.view === 'novel'}
     <NovelView />
+  {:else if app.view === 'quick'}
+    <QuickView />
   {:else if app.view === 'graph'}
     <GraphView />
   {:else if app.view === 'evolve'}

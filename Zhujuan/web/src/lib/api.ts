@@ -76,6 +76,11 @@ export interface Settings {
     active: string; tools_enabled: boolean;
     auto_unload: { enabled: boolean; free_mb_threshold: number; sustain_seconds: number };
     profiles: Record<string, ModelProfile>;
+  };
+  video?: {
+    root: string; port: number; quality: string; aspect: string;
+    shot_seconds: number; quick_shots: number; demo_prompt: string;
+    demo_width: number; demo_height: number; demo_seconds: number; release_after: boolean;
   }
 }
 export interface GpuInfo {
@@ -89,4 +94,63 @@ export interface ModelStatus {
   gpu: GpuInfo; active?: string; tools_enabled?: boolean;
   profiles?: Record<string, ModelProfile>;
   auto_unload?: { enabled: boolean; free_mb_threshold: number; sustain_seconds: number };
+}
+export interface ModelHealthResult {
+  ok: boolean; model?: string; label?: string; started?: boolean; latency_ms?: number;
+  reply?: string; gpu?: GpuInfo; error?: string; log_tail?: string
+}
+export interface VideoStatus {
+  ok: boolean; agent_unreachable?: boolean; error?: string;
+  installed: boolean; running: boolean; ready?: boolean; problem?: string | null;
+  pid?: number | null; port?: number; root?: string; url?: string;
+  last_start?: string | null; last_stop?: { at: string; reason: string; pid?: number } | null;
+  last_error?: string | null; released_at?: string | null;
+  queue?: { running?: number; pending?: number } & Record<string, unknown>;
+  limits?: Record<string, unknown>; quality?: unknown; version?: string;
+  device?: Record<string, unknown> | string; token_ready?: boolean;
+  gpu?: GpuInfo; text?: { running?: unknown; active?: string; uplink?: boolean }
+}
+export interface VideoDemoRun {
+  run_id: string; status: 'running' | 'done' | 'error' | string; stage?: string; message?: string;
+  phase?: string | null; fraction?: number; elapsed_seconds?: number; remaining_seconds?: number | null;
+  error?: string; prompt?: string; width?: number; height?: number; aspect?: string;
+  seconds?: number; quality?: string; job_id?: string | null;
+  library_id?: string; day?: string; run?: string; video?: { file?: string; url?: string } | null;
+  video_seconds?: number | null; video_width?: number | null; video_height?: number | null;
+  frames?: number | null; release_after?: boolean; started_at?: string; updated_at?: string
+}
+export interface QuickCard {
+  appearance?: string; personality?: string; speech?: string; goal?: string; fear?: string; secret?: string; bottom?: string
+}
+export interface QuickEntity {
+  name: string; kind: 'character' | 'place' | 'item' | 'faction' | string; card: QuickCard
+}
+export interface QuickRelation { from: string; to: string; kind: string; note?: string }
+export interface QuickPlan { title: string; synopsis?: string; entities: QuickEntity[]; relations: QuickRelation[] }
+export interface QuickShot {
+  index: number; title: string; prompt: string; seconds: number; aspect: string
+}
+export interface QuickJobRow {
+  index: number; kind: string; id?: string | null; title?: string; seconds?: number | null;
+  status?: string; phase?: string | null; fraction?: number | null;
+  remaining_seconds?: number | null; elapsed_seconds?: number | null; error?: string | null
+}
+export interface QuickProgress {
+  stage?: string; message?: string; fraction?: number; elapsed_seconds?: number;
+  remaining_seconds?: number | null; started_at?: string; phase?: string | null;
+  jobs?: QuickJobRow[]; final_id?: string; job_ids?: string[]
+}
+export interface QuickVideo {
+  library_id: string; day: string; run: string; video?: { file?: string; url?: string };
+  seconds?: number | null; width?: number | null; height?: number | null; frames?: number | null; has_audio?: boolean
+}
+export interface QuickRun {
+  id: string; title: string; status: string; project_id?: number | null; error?: string;
+  created_at: string; updated_at: string; story_preview?: string; shot_count?: number;
+  entity_count?: number; video?: QuickVideo | null; stage?: string; fraction?: number; running?: boolean
+}
+export interface QuickRunDetail {
+  id: string; title: string; story: string; status: string; project_id?: number | null; error?: string;
+  created_at: string; updated_at: string; plan: QuickPlan; shots: QuickShot[];
+  video?: QuickVideo | null; progress?: QuickProgress; log?: string; running?: boolean
 }

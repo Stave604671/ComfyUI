@@ -8,11 +8,11 @@
 |---|---|---|
 | **M0 地基** | 仓库分支、后端 FastAPI+SQLite、前端 Svelte5+Vite+TS、nginx 部署、自动备份、文档 | **基本完成（本日）** |
 | **M1 小说创作** | 项目/卷/章、自动保存+历史版本、大纲、设定卡（人物/地点/道具/势力）+关系+事件、搜索、备份恢复 | **已随 M0 一起跑通，待你验收** |
-| **M2.1 接模型** | 模型设置页（3 档可选）、llama.cpp/Strata 启动停止、单步推演、回写与复盘 | 未开始 |
-| **M2.2 图谱抽取** | 从正文抽人物/关系/事件，逐条确认 | 未开始 |
+| **M2.1 接模型** | 模型设置页（3 档可选）、llama.cpp/Strata 启动停止、单步推演、回写与复盘 | **已交付模型管理 + 健康测试（`POST /api/model/health`）；单步推演/回写待做** |
+| **M2.2 图谱抽取** | 从正文抽人物/关系/事件，逐条确认 | 未开始（快速生成里的「故事 → 设定卡/关系」已先行验证链路） |
 | **M2.3 演化引擎** | 日循环、火种值、主角色线、5 候选顺序试演、干预/回滚 | 未开始 |
 | **M3 锁稿预制作** | 锁稿快照、人物定妆/场景/道具审批流、分镜卡 | 未开始 |
-| **M4 视频生成** | FreeVideo 适配、单镜头/批量渲染、预览导出 | 未开始 |
+| **M4 视频生成** | FreeVideo 适配、单镜头/批量渲染、预览导出 | **已交付 FreeVideo 适配（宿主代理 `/freevideo/*`）、设置页载入/卸显存/停止 + demo 测试、快速生成（批量分镜+合成+存为作品）；多世界线出片待 M2/M3** |
 | **M5 经验与调教** | 经验库/偏好权重；Unsloth 本地微调（见下） | 未开始 |
 
 ## M0/M1 已交付
@@ -37,7 +37,10 @@
 - 已实现：宿主代理 `scripts/host_agent.py`（`scripts/start-agent.ps1` 启动）代管 llama-server / strata serve 的启停，`/api/model/{status,start,stop,gpu,chat}` 转接；设置页显示 nvidia-smi 实时显存/利用率曲线，可一键「启动 / 卸载模型」。
 - 自动卸载：空闲显存低于阈值（默认 700MB）持续 N 秒（默认 15s）时宿主代理自动停掉运行中的模型；阈值可调、可关。
 - 工具模式默认开启：`app/inference.py` 在每次调用前按当前上下文的 70% 做 harness 式压缩（较早对话 → 前情摘要，保留 system 与最近 6 条），避免越界。
-- GPU 调度器：单通道队列，文本/嵌入/视频串行（M4 接 FreeVideo 时落地）。
+- GPU 调度器：单通道队列，文本/嵌入/视频串行（`app/video_runner.py` 的 `GPU_LOCK` + `ensure_video_ready` 已落地）。
+- 健康测试：设置页每个模型卡「载入并测试」→ `POST /api/model/health`（`model_manager.health`：`ensure_text` 必要时启动/切换 → 短提示测延迟与回复）。
+- FreeVideo 接入：`app/freevideo.py`（经宿主代理 `/freevideo/*`）、`app/video_runner.py`（锁、停文本、确保视频就绪、提交/轮询/取消任务、结果提取）、`app/routers/video.py`（状态/启停/释放/demo/文件流）、`app/quick.py` + `app/routers/quick.py`（故事 → 严格 JSON 计划 → 批量 generate+assemble → 存档为作品）；DB `schema_version=2` 新增 `quick_runs`（同步 SQL 导出与核心备份表白名单）；前端新增 `QuickView.svelte`、设置页视频模型与 demo 区、`api.ts` 类型与样式。
+- 版权/合规：方案 A，FreeVideo 独立版 Apache-2.0 + MiniMax H3，避开 Bandit/Qwen-Image-2.1 等非商用组件；视频参数 `light`。
 
 ## 向量模型调研结果（补充）
 

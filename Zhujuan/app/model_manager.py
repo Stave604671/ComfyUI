@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 
-from . import config
+from . import config, freevideo
 
 
 def _agent(method: str, path: str, payload: dict | None = None, timeout: float = 300.0) -> dict:
@@ -70,6 +71,8 @@ def start(profile: str, context: int | None = None) -> dict:
             "mmproj": True,
             "auto_unload": models.get("auto_unload"),
         }
+    # 单通道 GPU：文本模型启动前先让 FreeVideo 释放显存（服务没运行或没装时是空操作）
+    freevideo.release()
     result = _agent("POST", "/start", payload, timeout=660)
     if result.get("ok"):
         # 记住用户选的上下文长度与当前档位
@@ -77,6 +80,69 @@ def start(profile: str, context: int | None = None) -> dict:
         settings["models"]["profiles"][profile]["context"] = ctx
         config.save_settings(settings)
     return result
+
+
+def ensure_text(profile: str | None = None, context: int | None = None) -> dict:
+    """确保文本模型正在运行：没运行就启动，运行的是别的档位就先卸载再启动。"""
+    settings = config.load_settings()
+    models = settings.get("models") or {}
+    target = profile or models.get("active") or ""
+    spec = (models.get("profiles") or {}).get(target)
+    if not spec:
+        return {"ok": False, "error": f"未知模型档位：{target}", "model": target}
+    if spec.get("disabled"):
+        return {"ok": False, "error": "该模型暂未启用（权重未下载）", "model": target}
+    st = status()
+    if not st.get("uplink"):
+        return {"ok": False, "error": st.get("error") or "宿主代理未连接", "model": target}
+    running = st.get("running") or {}
+    if running.get("model") == target:
+        return {"ok": True, "model": target, "started": False, "running": running}
+    if running:
+        stop("switch")
+    result = start(target, context if context is not None else spec.get("context"))
+    if not result.get("ok"):
+        return {"ok": False, "model": target, "error": result.get("error") or "模型启动失败",
+                "log_tail": result.get("log_tail")}
+    return {"ok": True, "model": target, "started": True, "running": result.get("running")}
+
+
+def health(profile: str | None = None, context: int | None = None) -> dict:
+    """载入并测试文本模型：确保在跑（必要时启动/切换），发一句短提示测延迟和回复。"""
+    from . import inference
+
+    settings = config.load_settings()
+    models = settings["models"]
+    target = profile or models.get("active") or ""
+    spec = (models.get("profiles") or {}).get(target)
+    if not spec:
+        raise ValueError(f"未知模型档位：{target}")
+    if spec.get("disabled"):
+        raise ValueError("该模型暂未启用（权重未下载）")
+    loaded = ensure_text(target, context)
+    if not loaded.get("ok"):
+        return {"ok": False, "model": target, "started": False, "error": loaded.get("error") or "模型启动失败",
+                "log_tail": loaded.get("log_tail")}
+    t0 = time.perf_counter()
+    try:
+        result = inference.raw_chat(
+            [{"role": "user", "content": "只回复四个字：模型健康"}],
+            temperature=0, max_tokens=24, timeout=180,
+        )
+    except RuntimeError as exc:
+        return {"ok": False, "model": target, "started": bool(loaded.get("started")),
+                "latency_ms": round((time.perf_counter() - t0) * 1000), "error": str(exc)}
+    latency_ms = round((time.perf_counter() - t0) * 1000)
+    reply = ((result.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    return {
+        "ok": bool(reply.strip()),
+        "model": target,
+        "label": spec.get("label") or target,
+        "started": bool(loaded.get("started")),
+        "latency_ms": latency_ms,
+        "reply": reply.strip(),
+        "gpu": gpu(),
+    }
 
 
 def stop(reason: str = "user") -> dict:

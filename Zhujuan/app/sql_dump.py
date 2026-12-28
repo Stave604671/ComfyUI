@@ -10,7 +10,7 @@ from . import db
 # 导出顺序：数据表在前，FTS 索引最后重建（避免触发器在导入数据时重复写索引）
 DATA_TABLES = [
     "meta", "projects", "volumes", "chapters", "chapter_versions", "outline_nodes",
-    "entities", "relations", "events",
+    "entities", "relations", "events", "quick_runs",
 ]
 
 

@@ -29,6 +29,14 @@ def model_gpu():
     return model_manager.gpu()
 
 
+@router.post("/health")
+def model_health(payload: dict | None = None):
+    """载入并测试文本模型健康：必要时先启动，再发一句短提示确认能回复。"""
+    profile = (payload or {}).get("profile") or None
+    context = (payload or {}).get("context")
+    return model_manager.health(profile, context)
+
+
 @router.post("/chat")
 def model_chat(payload: dict):
     """通用对话/推演入口：自动做 harness 式上下文压缩。"""

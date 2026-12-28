@@ -75,6 +75,19 @@ DEFAULT_SETTINGS = {
             },
         },
     },
+    "video": {
+        "root": "D:/comfyui/FreeVideo",
+        "port": 8188,
+        "quality": "light",
+        "aspect": "16:9",
+        "shot_seconds": 3,
+        "quick_shots": 3,
+        "demo_prompt": "一只橘猫在窗台上伸懒腰，阳光洒进来",
+        "demo_width": 512,
+        "demo_height": 288,
+        "demo_seconds": 1.625,
+        "release_after": False,
+    },
 }
 
 # 宿主代理地址（容器里默认走 host.docker.internal；本机直接跑时可用 127.0.0.1）

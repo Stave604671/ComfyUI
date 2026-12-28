@@ -11,7 +11,7 @@ from .config import DB_PATH, ensure_dirs
 
 _lock = threading.RLock()
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS = [
     """
@@ -95,7 +95,25 @@ MIGRATIONS = [
     CREATE INDEX IF NOT EXISTS idx_versions_chapter ON chapter_versions(chapter_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_outline_project ON outline_nodes(project_id, "order");
     CREATE INDEX IF NOT EXISTS idx_entities_project ON entities(project_id, kind);
+    """,
     """
+    CREATE TABLE IF NOT EXISTS quick_runs (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        story TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'planned',
+        plan_json TEXT NOT NULL DEFAULT '{}',
+        shots_json TEXT NOT NULL DEFAULT '[]',
+        video_json TEXT DEFAULT '',
+        progress_json TEXT NOT NULL DEFAULT '{}',
+        log TEXT NOT NULL DEFAULT '',
+        project_id INTEGER,
+        error TEXT DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_quick_runs_created ON quick_runs(created_at DESC);
+    """,
 ]
 
 

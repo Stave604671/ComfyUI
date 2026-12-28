@@ -8,14 +8,15 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import backup, config, db
-from .routers import books, model, settings, system
+from . import backup, config, db, quick
+from .routers import books, model, quick, settings, system, video
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config.ensure_dirs()
     db.init_db()
+    quick.reconcile_stale()
     backup.maybe_import_on_startup()
     yield
 
@@ -35,6 +36,8 @@ app.include_router(system.router, prefix="/api")
 app.include_router(books.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(model.router, prefix="/api")
+app.include_router(video.router, prefix="/api")
+app.include_router(quick.router, prefix="/api")
 
 
 @app.exception_handler(ValueError)

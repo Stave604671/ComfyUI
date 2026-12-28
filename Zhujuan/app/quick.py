@@ -791,8 +791,7 @@ def start_video(run_id: str, release_after: bool | None = None) -> dict:
             raise ValueError("这个任务正在生成视频")
         QUICK_RUNNING.add(run_id)
         QUICK_CANCEL.discard(run_id)
-    vcfg = _video_cfg()
-    release = bool(vcfg.get("release_after")) if release_after is None else bool(release_after)
+    release = True if release_after is None else bool(release_after)
     _update_run(run_id, status="generating", error="", progress={
         "stage": "queued", "message": "排队中", "fraction": 0.0,
         "started_at": _now_text(), "jobs": [],

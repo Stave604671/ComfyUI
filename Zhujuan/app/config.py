@@ -86,7 +86,7 @@ DEFAULT_SETTINGS = {
         "demo_width": 512,
         "demo_height": 288,
         "demo_seconds": 1.625,
-        "release_after": False,
+        "release_after": True,
     },
 }
 

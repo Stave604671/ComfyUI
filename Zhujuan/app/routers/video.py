@@ -184,7 +184,7 @@ def video_release():
 def video_demo(payload: dict | None = None):
     body = payload or {}
     job = _demo_job(body)
-    release_after = bool(body.get("release_after", False))
+    release_after = True if body.get("release_after") is None else bool(body.get("release_after"))
     run_id = uuid.uuid4().hex[:12]
     run = {
         "run_id": run_id,

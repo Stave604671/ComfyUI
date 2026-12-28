@@ -1,7 +1,8 @@
-"""快速生成接口：故事 → 图谱与分镜 → FreeVideo 成片 → 存为作品。"""
+"""快速生成接口：故事 → 图谱与分镜 → 角色参考图 → FreeVideo 成片 → 存为作品。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from .. import quick
 from ..freevideo import VideoError
@@ -78,3 +79,69 @@ def quick_save(run_id: str):
         return quick.save_as_project(run_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="快速生成记录不存在")
+
+
+# ---------------------------------------------------------------- 角色参考图
+@router.post("/{run_id}/refs")
+async def quick_ref_upload(run_id: str, file: UploadFile = File(...), entity: str = Form(...),
+                           label: str = Form("other")):
+    data = await file.read()
+    try:
+        return quick.add_ref(run_id, entity, file.filename or "ref.png", data, label)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录或实体不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/{run_id}/refs/{ref_id}")
+def quick_ref_file(run_id: str, ref_id: str):
+    path = quick.ref_file_path(run_id, ref_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="参考图不存在")
+    media_type = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                  ".webp": "image/webp"}.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/{run_id}/refs/generate")
+def quick_ref_generate(run_id: str, payload: dict | None = None):
+    body = payload or {}
+    entity = str(body.get("entity") or "").strip()
+    face = body.get("face")
+    try:
+        return quick.generate_refs(run_id, entity, None if face is None else bool(face))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录或实体不存在")
+
+
+@router.post("/{run_id}/refs/cancel")
+def quick_ref_cancel(run_id: str, payload: dict | None = None):
+    entity = str((payload or {}).get("entity") or "").strip()
+    try:
+        return quick.cancel_refs(run_id, entity)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录不存在")
+
+
+@router.post("/{run_id}/refs/confirm")
+def quick_ref_confirm(run_id: str, payload: dict | None = None):
+    body = payload or {}
+    entity = str(body.get("entity") or "").strip()
+    ref_id = str(body.get("ref_id") or "").strip()
+    if not ref_id:
+        raise HTTPException(status_code=400, detail="缺少参考图编号")
+    try:
+        return quick.confirm_ref(run_id, entity, ref_id, bool(body.get("confirmed", True)))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录、实体或参考图不存在")
+
+
+@router.delete("/{run_id}/refs")
+def quick_ref_delete(run_id: str, entity: str = "", ref_id: str = ""):
+    try:
+        return quick.delete_ref(run_id, entity.strip(), ref_id.strip())
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录、实体或参考图不存在")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

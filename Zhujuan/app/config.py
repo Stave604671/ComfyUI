@@ -11,6 +11,7 @@ DB_PATH = DATA / "app.db"
 BACKUPS = DATA / "backups"
 LOGS = DATA / "logs"
 ASSETS = DATA / "assets"
+REFS = ASSETS / "refs"
 MODELS = ROOT / "models"
 SETTINGS_PATH = DATA / "settings.json"
 
@@ -95,7 +96,7 @@ AGENT_URL = os.environ.get("ZHUJUAN_AGENT_URL", "http://host.docker.internal:876
 
 
 def ensure_dirs() -> None:
-    for p in (DATA, BACKUPS, LOGS, ASSETS, MODELS):
+    for p in (DATA, BACKUPS, LOGS, ASSETS, REFS, MODELS):
         p.mkdir(parents=True, exist_ok=True)
 
 

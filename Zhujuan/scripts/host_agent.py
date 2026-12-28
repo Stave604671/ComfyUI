@@ -643,14 +643,40 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
+    def _fv_raw_body(self) -> bytes:
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            return self.rfile.read(n) if n > 0 else b""
+        except ValueError:
+            return b""
+
+    def do_PATCH(self):  # noqa: N802
+        if self.path.startswith("/freevideo/api/"):
+            self._fv_proxy("PATCH", self._fv_raw_body())
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_PUT(self):  # noqa: N802
+        if self.path.startswith("/freevideo/api/"):
+            self._fv_proxy("PUT", self._fv_raw_body())
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_DELETE(self):  # noqa: N802
+        if self.path.startswith("/freevideo/api/"):
+            self._fv_proxy("DELETE", self._fv_raw_body())
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_HEAD(self):  # noqa: N802
+        if self.path.startswith("/freevideo/api/"):
+            self._fv_proxy("HEAD")
+            return
+        self._send(404, {"error": "not found"})
+
     def do_POST(self):  # noqa: N802
         if self.path.startswith("/freevideo/api/"):
-            try:
-                n = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(n) if n > 0 else b""
-            except ValueError:
-                raw = b""
-            self._fv_proxy("POST", raw)
+            self._fv_proxy("POST", self._fv_raw_body())
             return
         if self.path.startswith("/v1/"):
             try:

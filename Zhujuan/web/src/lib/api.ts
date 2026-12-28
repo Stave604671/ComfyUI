@@ -31,6 +31,18 @@ export const api = {
   post: <T>(p: string, b: unknown = {}) => req<T>('POST', p, b),
   put: <T>(p: string, b: unknown = {}) => req<T>('PUT', p, b),
   del: <T>(p: string) => req<T>('DELETE', p),
+  upload: async <T>(p: string, form: FormData): Promise<T> => {
+    const res = await fetch(BASE + p, { method: 'POST', body: form })
+    if (!res.ok) {
+      let detail = res.statusText
+      try {
+        const data = await res.json()
+        detail = data.detail || detail
+      } catch { /* ignore */ }
+      throw new ApiError(res.status, detail)
+    }
+    return res.json() as Promise<T>
+  },
 }
 
 export interface Project {
@@ -122,13 +134,25 @@ export interface VideoDemoRun {
 export interface QuickCard {
   appearance?: string; personality?: string; speech?: string; goal?: string; fear?: string; secret?: string; bottom?: string
 }
+export interface QuickRef {
+  id: string; file: string; name: string; label: string;
+  source: 'upload' | 'generated' | string; confirmed: boolean; created_at?: string;
+  fv_src?: string; fv_file?: string; url?: string
+}
+export interface QuickRefStatus {
+  state?: 'running' | 'done' | 'error' | 'cancelled' | string; step?: string; error?: string;
+  phase?: string | null; fraction?: number | null; elapsed_seconds?: number | null;
+  remaining_seconds?: number | null; source?: string; face?: boolean; started_at?: string;
+  finished_at?: string; imported?: number
+}
 export interface QuickEntity {
-  name: string; kind: 'character' | 'place' | 'item' | 'faction' | string; card: QuickCard
+  name: string; kind: 'character' | 'place' | 'item' | 'faction' | string; card: QuickCard;
+  visual_prompt?: string; refs?: QuickRef[]; cast_id?: string; ref_status?: QuickRefStatus
 }
 export interface QuickRelation { from: string; to: string; kind: string; note?: string }
 export interface QuickPlan { title: string; synopsis?: string; entities: QuickEntity[]; relations: QuickRelation[] }
 export interface QuickShot {
-  index: number; title: string; prompt: string; seconds: number; aspect: string
+  index: number; title: string; prompt: string; seconds: number; aspect: string; cast?: string[]
 }
 export interface QuickJobRow {
   index: number; kind: string; id?: string | null; title?: string; seconds?: number | null;

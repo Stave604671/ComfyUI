@@ -1,9 +1,11 @@
 """FreeVideo 接入：所有视频控制与任务都经宿主代理 /freevideo/* 转发，后端不直接碰 FreeVideo 进程。"""
 from __future__ import annotations
 
+import base64
 import json
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import config
@@ -112,6 +114,44 @@ def api(method: str, path: str, payload: dict | None = None, timeout: float = 30
         else:
             msg = str(err or data.get("detail") or f"FreeVideo HTTP {code}")
         raise VideoError(msg, code, data)
+    return data
+
+
+def api_bytes(method: str, path: str, timeout: float = 300.0) -> tuple[bytes, str]:
+    """调用返回二进制体的 FreeVideo 路径（/api/v1 下），返回 (bytes, Content-Type)。"""
+    url = config.AGENT_URL + "/freevideo/api/v1" + path
+    req = urllib.request.Request(url, method=method, headers={"Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(), resp.headers.get("Content-Type") or "application/octet-stream"
+    except urllib.error.HTTPError as exc:
+        body = _decode(exc.read())
+        err = body.get("error")
+        msg = err.get("message") if isinstance(err, dict) else (err or f"FreeVideo HTTP {exc.code}")
+        raise VideoError(str(msg or f"FreeVideo HTTP {exc.code}"), exc.code, body) from None
+    except Exception as exc:  # noqa: BLE001
+        raise VideoError(f"宿主代理未运行或不可达（{config.AGENT_URL}）：{exc}") from exc
+
+
+def media_upload(filename: str, data: bytes, timeout: float = 180.0) -> dict:
+    """把图片上传到 FreeVideo /media，返回 {file, url, ...}（按内容 sha256 去重）。"""
+    if not filename or not data:
+        raise VideoError("上传的参考图是空的")
+    return api("POST", "/media", {"name": filename, "data_base64": base64.b64encode(data).decode("ascii")}, timeout=timeout)
+
+
+def media_download(media: dict, timeout: float = 180.0) -> bytes:
+    """下载 media 视图（{file,url}）对应的原始字节；只走宿主代理的 /freevideo/api 路径。"""
+    url = str((media or {}).get("url") or "")
+    file = str((media or {}).get("file") or "")
+    path = ""
+    if url.startswith("/freevideo/agent/v1/"):
+        path = url[len("/freevideo/agent/v1"):]
+    elif file:
+        path = "/media/input/" + urllib.parse.quote(file, safe="/") + "/file"
+    if not path:
+        raise VideoError("媒体没有可下载的地址")
+    data, _ = api_bytes("GET", path, timeout=timeout)
     return data
 
 

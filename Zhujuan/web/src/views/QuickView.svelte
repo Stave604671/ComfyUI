@@ -2,11 +2,21 @@
   import { onMount, onDestroy } from 'svelte'
   import {
     api, type QuickRun, type QuickRunDetail, type QuickEntity, type QuickRelation,
-    type QuickJobRow, type QuickProgress,
+    type QuickJobRow, type QuickProgress, type QuickRef,
   } from '../lib/api'
   import { app, loadProjects, toast } from '../lib/store.svelte'
 
   const ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
+  const REF_LABELS = [
+    { key: 'face', label: '脸部' },
+    { key: 'front', label: '正面全身' },
+    { key: 'side', label: '侧面' },
+    { key: 'back', label: '背面' },
+    { key: 'other', label: '其他' },
+  ] as const
+  function refLabel(key?: string) {
+    return REF_LABELS.find(l => l.key === key)?.label || '其他'
+  }
   const KINDS = [
     { key: 'character', label: '人物' },
     { key: 'place', label: '地点' },
@@ -39,13 +49,30 @@
   let savingEdits = $state(false)
   let savingProject = $state(false)
   let videoBusy = $state(false)
+  let refBusy = $state<string | null>(null)
+  let uploadLabels = $state<Record<string, string>>({})
   let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let pollTarget: string | null = null
 
   onMount(() => { loadRuns() })
   onDestroy(() => { if (pollTimer) clearTimeout(pollTimer) })
 
+  const missingChars = $derived.by(() => {
+    const list = current?.plan?.entities || []
+    return list
+      .filter(e => e.kind === 'character' && !(e.refs || []).some(r => r.confirmed))
+      .map(e => e.name)
+  })
+  const refRunning = $derived.by(() =>
+    (current?.plan?.entities || []).some(e => e.ref_status?.state === 'running'))
+  function busyRef(ent: QuickEntity) { return refBusy === ent.name }
+  function hasRunningRef(r: QuickRunDetail) {
+    return (r.plan?.entities || []).some(e => e.ref_status?.state === 'running')
+  }
+
   function stopPoll() {
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
+    pollTarget = null
   }
 
   async function loadRuns() {
@@ -87,7 +114,7 @@
       dirty = false
       story = r.story || story
       planError = ''
-      if (r.status === 'generating') schedulePoll(r.id)
+      if (r.status === 'generating' || hasRunningRef(r)) schedulePoll(r.id)
     } catch (e) {
       toast('加载失败：' + (e as Error).message)
     }
@@ -152,8 +179,15 @@
     if (current.shots.length >= 6) { toast('最多 6 个镜头'); return }
     current.shots = [...current.shots, {
       index: current.shots.length + 1, title: `镜头${current.shots.length + 1}`,
-      prompt: '', seconds: 3, aspect: current.shots[0]?.aspect || '16:9',
+      prompt: '', seconds: 3, aspect: current.shots[0]?.aspect || '16:9', cast: [],
     }]
+    dirty = true
+  }
+
+  function toggleShotCast(shot: QuickRunDetail['shots'][number], name: string) {
+    if (!current || current.running) return
+    const list = shot.cast || []
+    shot.cast = list.includes(name) ? list.filter(n => n !== name) : [...list, name]
     dirty = true
   }
 
@@ -182,10 +216,117 @@
     }
   }
 
+  // ---------- 角色参考图 ----------
+  async function ensureSaved() {
+    if (!current) return
+    if (dirty) await saveEdits(true)
+  }
+
+  async function uploadRef(ent: QuickEntity, ev: Event) {
+    if (!current) return
+    const input = ev.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file) return
+    if (refBusy) return
+    refBusy = ent.name
+    try {
+      await ensureSaved()
+      const form = new FormData()
+      form.append('file', file)
+      form.append('entity', ent.name)
+      form.append('label', uploadLabels[ent.name] || 'face')
+      const r = await api.upload<QuickRunDetail>(`/quick/${current.id}/refs`, form)
+      current = r
+      dirty = false
+      toast(`已上传「${ent.name}」的参考图`)
+    } catch (e) {
+      toast('上传失败：' + (e as Error).message)
+    } finally {
+      refBusy = null
+    }
+  }
+
+  async function generateRefs(ent: QuickEntity) {
+    if (!current || refBusy) return
+    if (!(ent.visual_prompt || ent.card?.appearance || ent.card?.personality || '').trim()) {
+      toast(`先填「${ent.name}」的视觉描述（英文外观描述）`)
+      return
+    }
+    refBusy = ent.name
+    try {
+      await ensureSaved()
+      const r = await api.post<QuickRunDetail>(`/quick/${current.id}/refs/generate`, { entity: ent.name })
+      current = r
+      dirty = false
+      schedulePoll(r.id, 1200)
+      toast(`已开始生成「${ent.name}」参考图${ent.kind === 'character' ? '（未装图片模型时走 H3 回退，较慢）' : ''}`)
+    } catch (e) {
+      toast('生成参考图失败：' + (e as Error).message)
+    } finally {
+      refBusy = null
+    }
+  }
+
+  async function cancelRefs(ent: QuickEntity) {
+    if (!current) return
+    try {
+      const r = await api.post<QuickRunDetail>(`/quick/${current.id}/refs/cancel`, { entity: ent.name })
+      if (!dirty) current = r
+      toast('已请求取消参考图生成')
+    } catch (e) {
+      toast('取消失败：' + (e as Error).message)
+    }
+  }
+
+  async function confirmRef(ent: QuickEntity, ref: QuickRef, confirmed: boolean) {
+    if (!current || refBusy) return
+    refBusy = ent.name
+    try {
+      await ensureSaved()
+      const r = await api.post<QuickRunDetail>(`/quick/${current.id}/refs/confirm`, {
+        entity: ent.name, ref_id: ref.id, confirmed,
+      })
+      current = r
+      dirty = false
+      toast(confirmed ? `已确认「${ref.name || '参考图'}」` : '已取消确认')
+    } catch (e) {
+      toast('操作失败：' + (e as Error).message)
+    } finally {
+      refBusy = null
+    }
+  }
+
+  async function deleteRef(ent: QuickEntity, ref: QuickRef) {
+    if (!current || refBusy) return
+    if (!confirm(`删除「${ent.name}」的参考图「${ref.name || ref.id}」？`)) return
+    refBusy = ent.name
+    try {
+      await ensureSaved()
+      const q = `entity=${encodeURIComponent(ent.name)}&ref_id=${encodeURIComponent(ref.id)}`
+      const r = await api.del<QuickRunDetail>(`/quick/${current.id}/refs?${q}`)
+      current = r
+      dirty = false
+      toast('参考图已删除')
+    } catch (e) {
+      toast('删除失败：' + (e as Error).message)
+    } finally {
+      refBusy = null
+    }
+  }
+
   // ---------- 视频 ----------
   async function makeVideo() {
     if (!current || videoBusy) return
     if (current.running || current.status === 'generating') return
+    if (missingChars.length) {
+      toast('先给这些角色确认参考图：' + missingChars.join('、'))
+      return
+    }
+    if (refRunning) {
+      toast('参考图还在生成中，等它结束或先取消')
+      return
+    }
     videoBusy = true
     stopPoll()
     try {
@@ -201,17 +342,61 @@
     }
   }
 
-  function schedulePoll(id: string) {
-    stopPoll()
+  function applyPolled(r: QuickRunDetail) {
+    if (!current || current.id !== r.id) return
+    if (!dirty) {
+      current = { ...r, running: current.running }
+      return
+    }
+    const serverEnts = r.plan?.entities || []
+    for (const ent of current.plan.entities) {
+      const s = serverEnts.find(e => e.name === ent.name)
+      if (s) {
+        ent.refs = s.refs
+        ent.ref_status = s.ref_status
+        ent.cast_id = s.cast_id
+      }
+    }
+    current.status = r.status
+    current.error = r.error
+    current.video = r.video
+    current.progress = r.progress
+    current.log = r.log
+    current.running = r.running
+  }
+
+  function noteRefTransitions(prev: Map<string, string | undefined>, r: QuickRunDetail) {
+    for (const ent of r.plan?.entities || []) {
+      const st = ent.ref_status
+      if (!st) continue
+      const before = prev.get(ent.name)
+      if (st.state === 'done' && before === 'running') {
+        toast(`「${ent.name}」参考图已生成，请查看并确认`)
+      } else if (st.state === 'error' && before === 'running') {
+        toast(`「${ent.name}」参考图生成失败：${st.error || '未知错误'}`)
+      }
+    }
+  }
+
+  function schedulePoll(id: string, delay = 1500) {
+    if (pollTarget !== id) {
+      stopPoll()
+      pollTarget = id
+    }
+    if (pollTimer) clearTimeout(pollTimer)
     pollTimer = setTimeout(async () => {
       pollTimer = null
       try {
         const r = await api.get<QuickRunDetail>(`/quick/${id}`)
         if (current?.id !== id) return
-        current = r
-        if (r.status === 'generating') {
-          loadRuns()
-          schedulePoll(id)
+        const prev = new Map((current.plan?.entities || []).map(e => [e.name, e.ref_status?.state]))
+        applyPolled(r)
+        noteRefTransitions(prev, r)
+        const videoGoing = r.status === 'generating'
+        const refGoing = hasRunningRef(r)
+        if (videoGoing || refGoing) {
+          if (videoGoing) loadRuns()
+          schedulePoll(id, videoGoing ? 1500 : 2500)
         } else {
           await loadRuns()
           if (r.status === 'done') toast('视频已生成')
@@ -219,9 +404,9 @@
           else if (r.status === 'cancelled') toast('已取消')
         }
       } catch {
-        if (current?.id === id) schedulePoll(id)
+        if (current?.id === id) schedulePoll(id, 2500)
       }
-    }, 1500)
+    }, delay)
   }
 
   async function saveProject() {
@@ -372,17 +557,18 @@
               </div>
               <div class="entity-list">
                 {#each current.plan.entities as ent, idx (idx)}
+                  {@const entLocked = current.running || ent.ref_status?.state === 'running'}
                   <div class="entity-card">
                     <div class="row" style="margin-bottom:6px">
                       <input value={ent.name} oninput={(e) => {
                         const old = ent.name
                         ent.name = e.currentTarget.value
                         renameEntity(ent, old)
-                      }} onblur={() => { dirty = true }} placeholder="名字" style="flex:1;min-width:100px" disabled={current.running} />
-                      <select bind:value={ent.kind} style="width:auto" disabled={current.running} onchange={() => { dirty = true }}>
+                      }} onblur={() => { dirty = true }} placeholder="名字" style="flex:1;min-width:100px" disabled={current.running || ent.ref_status?.state === 'running'} />
+                      <select bind:value={ent.kind} style="width:auto" disabled={current.running || ent.ref_status?.state === 'running'} onchange={() => { dirty = true }}>
                         {#each KINDS as k}<option value={k.key}>{k.label}</option>{/each}
                       </select>
-                      {#if !current.running}<button class="ghost danger" onclick={() => removeEntity(idx)} title="删除实体">×</button>{/if}
+                      {#if !current.running && ent.ref_status?.state !== 'running'}<button class="ghost danger" onclick={() => removeEntity(idx)} title="删除实体">×</button>{/if}
                     </div>
                     {#if ent.kind === 'character'}
                       <div class="kv entity-kv">
@@ -401,6 +587,67 @@
                         <textarea rows="3" value={ent.card.appearance ?? ent.card.personality ?? ''} oninput={(e) => { ent.card.appearance = e.currentTarget.value; dirty = true }} disabled={current.running} placeholder={`${kindLabel(ent.kind)}的外观 / 氛围描述`}></textarea>
                       </div>
                     {/if}
+
+                    <!-- 角色参考图（方案 A：先定参考图，再出片） -->
+                    <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)">
+                      <div class="muted" style="margin-bottom:3px">视觉描述（英文：脸、发型、体型、服装、配色；用于生成参考图和 FreeVideo 人物卡）</div>
+                      <textarea rows="2" value={ent.visual_prompt ?? ''} oninput={(e) => { ent.visual_prompt = e.currentTarget.value; dirty = true }} disabled={entLocked} placeholder="English visual description of how this entity looks"></textarea>
+                      <div class="row" style="margin-top:6px;gap:6px">
+                        <select value={uploadLabels[ent.name] || (ent.kind === 'character' ? 'face' : 'other')}
+                          onchange={(e) => { uploadLabels[ent.name] = e.currentTarget.value }} disabled={current.running} style="width:auto" title="上传时的参考图标签">
+                          {#each REF_LABELS as l}<option value={l.key}>{l.label}</option>{/each}
+                        </select>
+                        <label class="muted" style="display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;{entLocked ? 'opacity:0.5;pointer-events:none' : ''}">
+                          上传参考图
+                          <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none"
+                            onchange={(e) => uploadRef(ent, e)} disabled={entLocked || !!refBusy} />
+                        </label>
+                        {#if ent.ref_status?.state === 'running'}
+                          <button class="ghost" onclick={() => cancelRefs(ent)}>取消生成</button>
+                        {:else}
+                          <button onclick={() => generateRefs(ent)} disabled={current.running || !!refBusy || (ent.refs?.length || 0) >= 8}
+                            title="用 FreeVideo cast.generate 生成候选参考图；未安装图片模型时自动走 H3 回退（较慢）">
+                            生成候选参考图
+                          </button>
+                        {/if}
+                      </div>
+                      {#if ent.ref_status?.state === 'running'}
+                        <div class="muted" style="margin-top:5px">
+                          {ent.ref_status.step || '准备中'}{#if ent.ref_status.fraction != null} · {Math.round(Number(ent.ref_status.fraction) * 100)}%{/if}
+                          {#if ent.ref_status.source === 'video'} · 图片模型未安装，走 H3 视频回退（较慢）{/if}
+                        </div>
+                        <div class="progress" style="margin-top:4px">
+                          <div class="progress-fill" style="width:{Math.round((ent.ref_status.fraction ?? 0) * 100)}%"></div>
+                        </div>
+                      {:else if ent.ref_status?.state === 'error'}
+                        <div class="muted" style="color:var(--warn);margin-top:5px">✗ {ent.ref_status.error || '生成失败'}</div>
+                      {:else if ent.ref_status?.state === 'done'}
+                        <div class="muted" style="color:var(--ok);margin-top:5px">{ent.ref_status.step || '已生成候选参考图'}</div>
+                      {/if}
+                      {#if (ent.refs?.length || 0) > 0}
+                        <div class="row" style="margin-top:8px;gap:8px;align-items:flex-start">
+                          {#each ent.refs as ref (ref.id)}
+                            <div style="width:96px;border:1px solid {ref.confirmed ? 'var(--ok)' : 'var(--line)'};border-radius:8px;padding:4px;background:var(--panel)">
+                              <img src={ref.url || `/api/quick/${current.id}/refs/${ref.id}`} alt={ref.name}
+                                style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:5px;display:block" />
+                              <div class="muted" style="margin-top:2px;font-size:11px">{refLabel(ref.label)}{ref.source === 'generated' ? ' · 生成' : ''}</div>
+                              <div class="row" style="gap:4px;margin-top:3px">
+                                <button class="ghost" style="padding:1px 6px;font-size:11px"
+                                  onclick={() => confirmRef(ent, ref, !ref.confirmed)} disabled={entLocked || !!refBusy}>
+                                  {ref.confirmed ? '已确认 ✓' : '确认'}
+                                </button>
+                                <button class="ghost danger" style="padding:1px 6px;font-size:11px"
+                                  onclick={() => deleteRef(ent, ref)} disabled={entLocked || !!refBusy}>删</button>
+                              </div>
+                            </div>
+                          {/each}
+                        </div>
+                      {:else}
+                        <div class="muted" style="margin-top:5px">
+                          {ent.kind === 'character' ? '还没有参考图：人物必须至少确认一张才能生成视频' : '还没有参考图（地点/道具/势力可选）'}
+                        </div>
+                      {/if}
+                    </div>
                   </div>
                 {/each}
               </div>
@@ -451,7 +698,20 @@
                     <span class="muted">秒</span>
                     {#if !current.running}<button class="ghost danger" onclick={() => removeShot(idx)} title="删除镜头">×</button>{/if}
                   </div>
-                  <textarea rows="5" bind:value={shot.prompt} placeholder="英文视频提示词 / 画面描述" style="margin-top:8px" disabled={current.running} oninput={() => { dirty = true }}></textarea>
+                  {#if current.plan.entities.length}
+                    <div class="row" style="margin-top:8px;gap:6px">
+                      <span class="muted">参与实体：</span>
+                      {#each current.plan.entities as ent (ent.name)}
+                        {@const on = (shot.cast || []).includes(ent.name)}
+                        <button class="ghost" title={on ? '点击取消' : '点击加入本镜（绑定其已确认参考图）'}
+                          style="padding:1px 8px;font-size:12px;{on ? 'border-color:var(--accent);color:var(--accent)' : ''}"
+                          onclick={() => toggleShotCast(shot, ent.name)} disabled={current.running}>
+                          {kindLabel(ent.kind)} · {ent.name}{#if ent.kind === 'character' && !(ent.refs || []).some(r => r.confirmed)}（未定参考图）{/if}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+                  <textarea rows="5" bind:value={shot.prompt} placeholder="英文视频提示词 / 画面描述（可直接用实体名字，系统会替换成 <Subject N> 并绑定参考图）" style="margin-top:8px" disabled={current.running} oninput={() => { dirty = true }}></textarea>
                 </div>
               {/each}
             </div>
@@ -503,9 +763,17 @@
                     <span class="tag" style="border-color:var(--ok);color:var(--ok)">已关联作品 #{current.project_id}</span>
                     <button onclick={openNovel}>去创作台</button>
                   {/if}
-                  <button onclick={makeVideo} disabled={videoBusy}>{videoBusy ? '提交中…' : '重新生成视频'}</button>
+                  <button onclick={makeVideo} disabled={videoBusy || missingChars.length > 0 || refRunning}
+                    title={missingChars.length ? `先确认参考图：${missingChars.join('、')}` : (refRunning ? '参考图生成中' : '')}>
+                    {videoBusy ? '提交中…' : '重新生成视频'}
+                  </button>
                 </div>
               </div>
+              {#if missingChars.length}
+                <p class="muted" style="color:var(--warn);margin-top:6px">这些角色还没有确认的参考图：{missingChars.join('、')}</p>
+              {:else if refRunning}
+                <p class="muted" style="margin-top:6px">参考图还在生成中，完成并确认后才能重新生成视频。</p>
+              {/if}
               <div class="video-box" style="margin-top:10px">
                 <video controls playsinline preload="metadata" src={`/api/video/file/${v.day}/${v.run}`}></video>
               </div>
@@ -519,19 +787,30 @@
               <div class="row" style="justify-content:space-between">
                 <div>
                   <h3 style="margin:0">生成视频</h3>
-                  <p class="muted" style="margin:4px 0 0">会先卸载文本模型让出显存，再加载 FreeVideo 和 {current.shots.length} 个镜头批量出片并合成，耗时可能几分钟。期间请勿关闭页面；如中途离开，回来点开记录仍能看到进度。</p>
+                  <p class="muted" style="margin:4px 0 0">方案 A：每个角色先定参考图（上传或生成后确认），出片时按参考图 + 视觉卡保持跨镜头一致。会先卸载文本模型让出显存，再加载 FreeVideo 和 {current.shots.length} 个镜头批量出片并合成，耗时可能几分钟。期间请勿关闭页面；如中途离开，回来点开记录仍能看到进度。</p>
                 </div>
                 <div class="row">
                   {#if current.status === 'error' || current.status === 'cancelled'}
-                    <button class="primary" disabled={videoBusy || dirty || savingEdits} onclick={makeVideo}>{videoBusy ? '提交中…' : '重新生成视频'}</button>
+                    <button class="primary" disabled={videoBusy || dirty || savingEdits || missingChars.length > 0 || refRunning} onclick={makeVideo}
+                      title={missingChars.length ? `先确认参考图：${missingChars.join('、')}` : (refRunning ? '参考图生成中' : '')}>
+                      {videoBusy ? '提交中…' : '重新生成视频'}
+                    </button>
                   {:else}
-                    <button class="primary" disabled={videoBusy} onclick={makeVideo}>{videoBusy ? '提交中…' : '生成视频'}</button>
+                    <button class="primary" disabled={videoBusy || missingChars.length > 0 || refRunning} onclick={makeVideo}
+                      title={missingChars.length ? `先确认参考图：${missingChars.join('、')}` : (refRunning ? '参考图生成中' : '')}>
+                      {videoBusy ? '提交中…' : '生成视频'}
+                    </button>
                   {/if}
                   {#if !current.project_id}
                     <button disabled={savingProject || dirty} onclick={saveProject} title={dirty ? '先保存修改' : '存为作品（也可不出视频直接存）'}>{savingProject ? '保存中…' : '存为作品'}</button>
                   {/if}
                 </div>
               </div>
+              {#if missingChars.length}
+                <p class="muted" style="color:var(--warn);margin:8px 0 0">先给这些角色确定参考图（上传或生成后点「确认」）才能生成视频：{missingChars.join('、')}</p>
+              {:else if refRunning}
+                <p class="muted" style="margin:8px 0 0">参考图还在生成中，等它结束或先取消，再生成视频。</p>
+              {/if}
               {#if current.status === 'error' && current.error}
                 <p class="muted" style="color:var(--warn);margin:8px 0 0">✗ {current.error}</p>
               {/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import { api, type Settings, type BackupItem } from '../lib/api'
+  import { onMount, onDestroy } from 'svelte'
+  import { api, type Settings, type BackupItem, type ModelStatus, type GpuInfo } from '../lib/api'
   import { toast } from '../lib/store.svelte'
 
   let settings = $state<Settings | null>(null)
@@ -10,7 +10,28 @@
   let importing = $state(false)
   let fileInput = $state<HTMLInputElement | null>(null)
 
-  onMount(load)
+  let status = $state<ModelStatus | null>(null)
+  let gpu = $state<GpuInfo | null>(null)
+  let starting = $state(false)
+  let stopping = $state(false)
+  let ctxDraft = $state<Record<string, number>>({})
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+  let gpuHist = $state<{ mem: number; util: number }[]>([])
+
+  onMount(() => { load(); poll(); pollTimer = setInterval(poll, 2000) })
+  onDestroy(() => { if (pollTimer) clearInterval(pollTimer) })
+
+  async function poll() {
+    try {
+      const st = await api.get<ModelStatus>('/model/status')
+      status = st
+      if (st.gpu && st.gpu.available) {
+        gpu = st.gpu
+        const next = [...gpuHist, { mem: st.gpu.mem_used_pct ?? 0, util: st.gpu.util_pct ?? 0 }]
+        gpuHist = next.length > 48 ? next.slice(next.length - 48) : next
+      }
+    } catch { /* ignore */ }
+  }
 
   async function load() {
     const [s, b] = await Promise.all([
@@ -20,7 +41,68 @@
     settings = s
     backups = b.items
     backupDir = b.dir
+    const draft: Record<string, number> = {}
+    for (const [k, p] of Object.entries(s.models.profiles)) draft[k] = p.context ?? 8192
+    ctxDraft = draft
+    await poll()
   }
+
+  function onCtxChange(key: string) {
+    if (!settings) return
+    const p = settings.models.profiles[key]
+    let v = Number(ctxDraft[key]) || p.context || 8192
+    if (p.context_options?.length) {
+      v = p.context_options.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a)
+      ctxDraft[key] = v
+    } else {
+      const lo = p.context_min ?? 4096, hi = p.context_max ?? 131072
+      v = Math.max(lo, Math.min(hi, v))
+      ctxDraft[key] = v
+    }
+    settings.models.profiles[key].context = v
+    api.put('/settings/model-options', { profile: key, context: v }).catch(() => {})
+  }
+
+  async function setTools(v: boolean) {
+    if (!settings) return
+    settings.models.tools_enabled = v
+    await api.put('/settings/model-options', { tools_enabled: v })
+    toast(v ? '工具模式已开启（重启模型后生效）' : '工具模式已关闭（重启模型后生效）')
+  }
+
+  async function setAutoUnload(field: 'enabled' | 'free_mb_threshold' | 'sustain_seconds', value: boolean | number) {
+    if (!settings) return
+    ;(settings.models.auto_unload as any)[field] = value
+    await api.put('/settings/model-options', { auto_unload: { ...settings.models.auto_unload } })
+  }
+
+  async function startModel(key: string) {
+    if (!settings) return
+    const p = settings.models.profiles[key]
+    if (p.disabled) return
+    starting = true
+    try {
+      const r = await api.post<{ ok: boolean; error?: string; log_tail?: string }>('/model/start', { profile: key, context: ctxDraft[key] ?? p.context })
+      if (r.ok) { toast(`已启动：${p.label}`); await load() }
+      else { toast('启动失败：' + (r.error || '未知错误')); console.error(r.log_tail) }
+    } catch (e) { toast('启动失败：' + (e as Error).message) } finally { starting = false; await poll() }
+  }
+
+  async function stopModel() {
+    stopping = true
+    try { await api.post('/model/stop', { reason: 'user' }); toast('已卸载模型'); await poll() }
+    catch (e) { toast('卸载失败：' + (e as Error).message) } finally { stopping = false }
+  }
+
+  const runningKey = $derived(status?.running?.model ?? null)
+  const gpuPct = $derived(gpu?.mem_used_pct ?? 0)
+
+  function sparkPath(values: number[]) {
+    if (values.length < 2) return ''
+    return values.map((v, i) => `${(i / (values.length - 1)) * 200},${40 - (Math.max(0, Math.min(100, v)) / 100) * 38}`).join(' ')
+  }
+  const memChart = $derived(sparkPath(gpuHist.map(p => p.mem)))
+  const utilChart = $derived(sparkPath(gpuHist.map(p => p.util)))
 
   async function pickModel(name: string) {
     if (!settings) return
@@ -90,23 +172,114 @@
       <div class="empty">加载中…</div>
     {:else}
       <div class="card">
-        <h3 style="margin-top:0">文本模型（本地 / 云端接口，P2 接入）</h3>
-        <p class="muted">现在只是选好“默认档位”，模型调用在第二阶段接入。可随时切换。</p>
+        <div class="row" style="justify-content:space-between">
+          <h3 style="margin:0">文本模型</h3>
+          <div class="row">
+            {#if status?.running}
+              <span class="tag" style="border-color:var(--ok);color:var(--ok)">● 运行中：{status.running.model}（{status.running.ctx.toLocaleString()} ctx）</span>
+              <button class="danger" disabled={stopping} onclick={stopModel}>{stopping ? '卸载中…' : '卸载模型'}</button>
+            {:else}
+              <span class="tag">○ 未运行</span>
+              <button onclick={() => startModel(settings.models.active)} disabled={starting} class="primary">{starting ? '启动中…' : '启动模型'}</button>
+            {/if}
+          </div>
+        </div>
+
+        {#if status && !status.uplink}
+          <p class="muted" style="color:var(--warn)">宿主代理未连接（{status.error || '未启动'}）。请在宿主机运行 <code>scripts\start-agent.ps1</code>。</p>
+        {/if}
+
+        <!-- GPU 实时 -->
+        <div class="gpu-box">
+          {#if gpu && gpu.available}
+            <div class="row" style="justify-content:space-between">
+              <b>{gpu.name}</b>
+              <span class="muted">{gpu.temp_c}°C · {gpu.util_pct}% · {gpu.power_w}/{gpu.power_limit_w} W</span>
+            </div>
+            <div class="meter"><div class="meter-fill" style="width:{gpuPct}%;background:{gpuPct > 85 ? 'var(--warn)' : 'var(--accent)'}"></div></div>
+            <div class="row" style="justify-content:space-between">
+              <span class="muted">显存 {Math.round((gpu.mem_used_mb ?? 0) / 102.4) / 10} / {Math.round((gpu.mem_total_mb ?? 0) / 1024)} GB（{gpuPct}%）</span>
+              <span class="muted">空闲 {(gpu.mem_free_mb ?? 0).toFixed(0)} MB · GPU {gpu.util_pct}%</span>
+            </div>
+            <div class="spark-wrap">
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none" class="spark">
+                <polyline points={memChart} fill="none" stroke="var(--accent)" stroke-width="1.6" />
+                <polyline points={utilChart} fill="none" stroke="var(--ok)" stroke-width="1.2" stroke-dasharray="3 2" />
+              </svg>
+              <span class="muted">实时监控（每 2 秒）· 实线 显存 · 虚线 GPU 利用率</span>
+            </div>
+          {:else if gpu && gpu.error}
+            <span class="muted">GPU 状态不可用：{gpu.error}</span>
+          {:else}
+            <span class="muted">GPU 状态加载中…</span>
+          {/if}
+        </div>
+        {#if status?.last_stop}
+          <p class="muted">上次卸载：{status.last_stop.at} · {status.last_stop.model} · {status.last_stop.reason}</p>
+        {/if}
+
+        <div class="options-row">
+          <label class="row">
+            <input type="checkbox" style="width:auto" checked={settings.models.tools_enabled} onchange={(e) => setTools(e.currentTarget.checked)} />
+            工具模式（harness 式自动压缩上下文，默认开启）
+          </label>
+          <label class="row">
+            <input type="checkbox" style="width:auto" checked={settings.models.auto_unload.enabled} onchange={(e) => setAutoUnload('enabled', e.currentTarget.checked)} />
+            显存紧张自动卸载
+          </label>
+          <span class="muted">阈值</span>
+          <input type="number" style="width:90px" value={settings.models.auto_unload.free_mb_threshold}
+            onchange={(e) => setAutoUnload('free_mb_threshold', Number(e.currentTarget.value) || 700)} /> <span class="muted">MB 空闲，持续</span>
+          <input type="number" style="width:70px" value={settings.models.auto_unload.sustain_seconds}
+            onchange={(e) => setAutoUnload('sustain_seconds', Number(e.currentTarget.value) || 15)} /> <span class="muted">秒</span>
+        </div>
+
         <div class="grid">
           {#each Object.entries(settings.models.profiles) as [key, p]}
-            <div class="card" style="box-shadow:none;border-color:{settings.models.active === key ? 'var(--accent)' : 'var(--line)'}">
+            <div class="card model-card" class:disabled={p.disabled} style="border-color:{runningKey === key ? 'var(--ok)' : (settings.models.active === key ? 'var(--accent)' : 'var(--line)')}">
               <div class="row" style="justify-content:space-between">
                 <b>{p.label}</b>
-                {#if settings.models.active === key}<span class="tag" style="border-color:var(--accent);color:var(--accent)">当前</span>{/if}
+                <span class="row" style="gap:6px">
+                  {#if runningKey === key}<span class="tag" style="border-color:var(--ok);color:var(--ok)">运行中</span>{/if}
+                  {#if settings.models.active === key}<span class="tag" style="border-color:var(--accent);color:var(--accent)">默认</span>{/if}
+                  {#if p.disabled}<span class="tag">未下载</span>{/if}
+                </span>
               </div>
               <div class="muted" style="margin:8px 0;line-height:1.7">
-                引擎：{p.engine}<br />
+                引擎：{p.engine_label || p.engine}<br />
                 位置：{p.path}<br />
-                {#if p.context}上下文：{p.context.toLocaleString()} tokens<br />{/if}
                 {#if p.note}{p.note}{/if}
               </div>
-              {#if settings.models.active !== key}
-                <button onclick={() => pickModel(key)}>设为默认</button>
+
+              {#if !p.disabled}
+                <div class="row" style="margin-bottom:8px">
+                  <span class="muted">上下文</span>
+                  {#if p.context_options?.length}
+                    <select value={ctxDraft[key] ?? p.context} onchange={(e) => { ctxDraft[key] = Number(e.currentTarget.value); onCtxChange(key) }} style="width:auto;flex:1">
+                      {#each p.context_options as opt}
+                        <option value={opt}>{opt >= 1048576 ? (opt / 1048576) + 'M' : (opt / 1024) + 'K'} tokens</option>
+                      {/each}
+                    </select>
+                  {:else}
+                    <input type="number" style="width:100px" min={p.context_min ?? 4096} max={p.context_max ?? 131072} step={p.context_step ?? 4096}
+                      bind:value={ctxDraft[key]} onchange={() => onCtxChange(key)} />
+                    <span class="muted">tokens（{p.context_min}–{p.context_max}）</span>
+                  {/if}
+                </div>
+                <div class="row">
+                  {#if settings.models.active !== key}
+                    <button onclick={() => pickModel(key)}>设为默认</button>
+                  {/if}
+                  {#if runningKey === key}
+                    <button class="danger" disabled={stopping} onclick={stopModel}>卸载</button>
+                  {:else}
+                    <button class="primary" disabled={starting || (!!runningKey && runningKey !== key)} onclick={() => startModel(key)}>
+                      {runningKey && runningKey !== key ? '先卸载当前模型' : (starting ? '启动中…' : '启动')}
+                    </button>
+                  {/if}
+                </div>
+              {:else}
+                <button disabled>暂未下载权重</button>
               {/if}
             </div>
           {/each}

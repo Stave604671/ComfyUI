@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup, config, db
-from .routers import books, settings, system
+from .routers import books, model, settings, system
 
 
 @asynccontextmanager
@@ -34,6 +34,7 @@ async def backup_after_write(request: Request, call_next):
 app.include_router(system.router, prefix="/api")
 app.include_router(books.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
+app.include_router(model.router, prefix="/api")
 
 
 @app.exception_handler(ValueError)

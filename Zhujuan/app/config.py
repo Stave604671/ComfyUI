@@ -28,36 +28,57 @@ DEFAULT_SETTINGS = {
     },
     "models": {
         "active": "qwen3.5-9b",
+        "tools_enabled": True,
+        "auto_unload": {"enabled": True, "free_mb_threshold": 700, "sustain_seconds": 15},
         "profiles": {
             "qwen3.5-9b": {
                 "label": "Qwen3.5-9B（官方 · 日常推演）",
-                "engine": "llama.cpp",
-                "path": "models/Qwen3.5-9B-Q5_K_M.gguf",
-                "context": 16384,
+                "engine": "llama",
+                "engine_label": "llama.cpp CUDA",
+                "path": "D:/zhujuan/models/Qwen3.5-9B-Q5_K_M.gguf",
+                "context": 65536,
+                "context_min": 4096,
+                "context_max": 131072,
+                "context_step": 4096,
                 "gpu_layers": 99,
                 "temperature": 0.8,
-                "note": "主模型：5 候选试演、日常写作与抽取",
+                "tools": True,
+                "disabled": False,
+                "note": "主模型：5 候选试演、日常写作与抽取；默认 64K 上下文，可自由调",
             },
             "qwen3.8-27b": {
                 "label": "Qwen3.8-27B（量化备选 · 高质量复盘）",
-                "engine": "llama.cpp",
-                "path": "models/Qwen3.8-27B-Q3_K_M.gguf",
+                "engine": "llama",
+                "engine_label": "llama.cpp CUDA",
+                "path": "D:/zhujuan/models/Qwen3.8-27B-Q3_K_M.gguf",
                 "context": 8192,
+                "context_min": 4096,
+                "context_max": 16384,
+                "context_step": 2048,
                 "gpu_layers": 99,
                 "temperature": 0.7,
                 "thinking": False,
-                "note": "备用权重：大纲/复盘/评审判官，出片前卸载",
+                "tools": True,
+                "disabled": True,
+                "note": "暂未下载权重，置灰；后续下载后启用（大纲/复盘/评审判官）",
             },
             "qwen4-35b-a3b": {
                 "label": "Qwen4-35B-A3B（Strata 引擎 · 长上下文）",
                 "engine": "strata",
-                "path": "（Strata 本地量化包，由 strata --serve 启动）",
-                "context": 1048576,
-                "note": "1M 上下文实验档；接口走 OpenAI 兼容 /v1",
+                "engine_label": "Strata",
+                "path": "D:/Strata/models/qwen4-35b-a3b",
+                "context": 262144,
+                "context_options": [16384, 131072, 262144],
+                "tools": True,
+                "disabled": False,
+                "note": "本地 Strata 量化包；默认 256K 上下文，16K/128K 可选；可能吃满 CPU",
             },
         },
     },
 }
+
+# 宿主代理地址（容器里默认走 host.docker.internal；本机直接跑时可用 127.0.0.1）
+AGENT_URL = os.environ.get("ZHUJUAN_AGENT_URL", "http://host.docker.internal:8765").rstrip("/")
 
 
 def ensure_dirs() -> None:

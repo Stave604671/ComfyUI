@@ -28,14 +28,16 @@
 
 | 档位 | 模型 | 引擎 | 上下文 | 显存 | 用途 |
 |---|---|---|---|---|---|
-| `qwen3.5-9b`（默认） | Qwen3.5-9B Q5_K_M（6.13GB）+ mmproj-F16（多模态，0.86GB） | llama.cpp | 16384 | ~8GB（+KV 约 2–3GB） | 日常推演、5 候选、抽取；已下载到 `D:\zhujuan\models\` |
-| `qwen3.8-27b`（备用权重） | Qwen3.8-27B Q3_K_M/IQ4_XS | llama.cpp | 8192 | ~12–14GB | 高质量大纲/复盘/判官 |
-| `qwen4-35b-a3b`（实验） | Qwen4-35B-A3B 本地量化 | **Strata** | 1048576 | 按你的 Strata 配置 | 1M 长上下文 |
-| 无审查（可选扩展） | Qwen3.5-9B-abliterated | llama.cpp | 16384 | ~8GB | 黑暗/冲突剧情少被拒 |
+| `qwen3.5-9b`（默认） | Qwen3.5-9B Q5_K_M（6.13GB）+ mmproj-F16（多模态，0.86GB） | llama.cpp CUDA | 默认 65536，可自由调 4096–131072 | 64K ctx 实测约 9GB | 日常推演、5 候选、抽取；已下载到 `D:\zhujuan\models\` |
+| `qwen3.8-27b`（置灰） | Qwen3.8-27B Q3_K_M/IQ4_XS | llama.cpp CUDA | 8192 | ~12–14GB | 权重暂未下载，前端置灰；后续作高质量大纲/复盘/判官 |
+| `qwen4-35b-a3b`（按需） | Qwen4-35B-A3B 本地量化 | **Strata**（`D:\Strata`） | 默认 262144（256K），可选 16K/128K | 16K 实测约 14GB | 长上下文实验档；可能吃满 CPU |
+| 无审查（可选扩展） | Qwen3.5-9B-abliterated | llama.cpp CUDA | 16384 | ~8GB | 黑暗/冲突剧情少被拒 |
 
-- 设置页已能切换默认档位（`PUT /api/settings/model-profiles/active`）；调用层统一 OpenAI 兼容 `/v1/chat/completions`。
-- 「调起模型」按钮 → 启动对应引擎进程（llama-server `--model --ctx-size --n-gpu-layers -ngl 99` 或 `strata --serve`）→ 健康检查 → 标记就绪；出片前进程退出即释放显存。
-- GPU 调度器：单通道队列，文本/嵌入/视频串行。
+- 已实现：设置页切换默认档位与上下文长度（`PUT /api/settings/model-profiles/active`、`PUT /api/settings/model-options`）；调用层统一 OpenAI 兼容 `/v1/chat/completions`。
+- 已实现：宿主代理 `scripts/host_agent.py`（`scripts/start-agent.ps1` 启动）代管 llama-server / strata serve 的启停，`/api/model/{status,start,stop,gpu,chat}` 转接；设置页显示 nvidia-smi 实时显存/利用率曲线，可一键「启动 / 卸载模型」。
+- 自动卸载：空闲显存低于阈值（默认 700MB）持续 N 秒（默认 15s）时宿主代理自动停掉运行中的模型；阈值可调、可关。
+- 工具模式默认开启：`app/inference.py` 在每次调用前按当前上下文的 70% 做 harness 式压缩（较早对话 → 前情摘要，保留 system 与最近 6 条），避免越界。
+- GPU 调度器：单通道队列，文本/嵌入/视频串行（M4 接 FreeVideo 时落地）。
 
 ## 向量模型调研结果（补充）
 

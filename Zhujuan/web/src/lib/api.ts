@@ -64,11 +64,29 @@ export interface BackupItem {
   tables: Record<string, number>
 }
 export interface ModelProfile {
-  label: string; engine: string; path: string; context?: number;
-  gpu_layers?: number; temperature?: number; thinking?: boolean; note?: string
+  label: string; engine: string; engine_label?: string; path: string; context?: number;
+  context_min?: number; context_max?: number; context_step?: number; context_options?: number[];
+  gpu_layers?: number; temperature?: number; thinking?: boolean; note?: string;
+  tools?: boolean; disabled?: boolean
 }
 export interface Settings {
   site_name: string; port: number;
   backup: { enabled: boolean; on_save_delay_seconds: number; daily: boolean; keep_recent: number; keep_daily: number; keep_weekly: number; dir: string };
-  models: { active: string; profiles: Record<string, ModelProfile> }
+  models: {
+    active: string; tools_enabled: boolean;
+    auto_unload: { enabled: boolean; free_mb_threshold: number; sustain_seconds: number };
+    profiles: Record<string, ModelProfile>;
+  }
+}
+export interface GpuInfo {
+  available: boolean; name?: string; mem_total_mb?: number; mem_used_mb?: number; mem_free_mb?: number;
+  mem_used_pct?: number; util_pct?: number; temp_c?: number; power_w?: number; power_limit_w?: number; error?: string
+}
+export interface ModelStatus {
+  ok: boolean; uplink: boolean; error?: string;
+  running: null | { engine: string; model: string; pid: number; port: number; ctx: number; started_at: string; profile?: string };
+  last_stop: null | { at: string; reason: string; model?: string };
+  gpu: GpuInfo; active?: string; tools_enabled?: boolean;
+  profiles?: Record<string, ModelProfile>;
+  auto_unload?: { enabled: boolean; free_mb_threshold: number; sustain_seconds: number };
 }

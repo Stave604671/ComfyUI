@@ -9,6 +9,8 @@ services:
     environment:
       - ZHUJUAN_DATA=/data
       - TZ=Asia/Shanghai
+      # 宿主机代理（管理 llama.cpp / Strata 进程 + GPU 监控），在宿主机用 scripts/start-agent.ps1 启动
+      - ZHUJUAN_AGENT_URL=http://host.docker.internal:8765
       # 迁移用：把导出的 SQL 包放到 D:/zhujuan/import/ 下（或解压后的 sql 目录），
       # 库为空时首次启动会自动导入；已有数据则跳过。也可留空不用。
       - ZHUJUAN_IMPORT_SQL=/import

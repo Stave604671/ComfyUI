@@ -12,7 +12,7 @@
 | uv | 0.14+ | 安装/管理后端依赖 |
 | Node.js LTS | 26.x | 构建前端 `web/dist` |
 | nginx | 1.31+ | 托管前端静态文件 + 反代 `/api` |
-| （后续）llama.cpp `llama-server` | — | 本地文本模型（P2） |
+| llama.cpp `llama-server` (CUDA 13.5) | b13735+ | 本地文本模型（`D:\zhujuan\llama\bin`） |
 | （后续）FreeVideo 独立版 0.7.x | — | 本地视频生成（P4） |
 | （可选）Unsloth Desktop | 2026-12-17+ | 本地微调模型（P5，见 DEVPLAN） |
 
@@ -104,6 +104,30 @@ powershell -ExecutionPolicy Bypass -File scripts\start-nginx.ps1
 - 本机访问：`http://127.0.0.1:8080`
 - 局域网其他设备：`http://<本机局域网IP>:8080`（`ipconfig` 查看；首次需放行 Windows 防火墙 8080 入站）
 - 开发模式（改前端实时刷新）：`cd web; npm run dev` → `http://<IP>:5173`，`/api` 自动代理到 8000
+
+## 2.5 llama.cpp（CUDA）与宿主代理
+
+后端容器不直接碰显卡和进程：模型启停、显存监控由宿主机上的 `scripts\host_agent.py` 代管，后端通过 `ZHUJUAN_AGENT_URL`（默认 `http://host.docker.internal:8765`）访问它。
+
+```powershell
+# 1) 下载 llama.cpp CUDA 发行版（GitHub；黑白名单用 -4 走 IPv4 更稳）
+New-Item -ItemType Directory -Force D:\zhujuan\llama | Out-Null
+curl.exe -4 -L -o D:\zhujuan\llama\llama-cuda.zip "https://github.com/ggml-org/llama.cpp/releases/download/b13735/llama-b13735-bin-win-cuda-13.5-x64.zip"
+curl.exe -4 -L -o D:\zhujuan\llama\cudart.zip "https://github.com/ggml-org/llama.cpp/releases/download/b13735/cudart-llama-bin-win-cuda-13.5-x64.zip"
+Expand-Archive D:\zhujuan\llama\llama-cuda.zip -DestinationPath D:\zhujuan\llama\bin -Force
+Expand-Archive D:\zhujuan\llama\cudart.zip -DestinationPath D:\zhujuan\llama\bin -Force
+
+# 2) 启动宿主代理（保持这个窗口/进程开着）
+powershell -ExecutionPolicy Bypass -File scripts\start-agent.ps1
+```
+
+- 打开网页 → **设置 → 文本模型**：可看到 GPU 实时显存/利用率曲线（每 2 秒），可点「启动 / 卸载模型」。
+- 默认 `Qwen3.5-9B`（llama.cpp CUDA）：上下文在 4096–131072 之间任意填，8G 显存也能开 64K（默认 64K），16G 更宽裕。
+- 上下文调小 / 显存吃紧：默认「空闲显存 < 700MB 持续 15 秒」时宿主代理会自动卸载模型；阈值和时长可在设置页改（也可关掉）。
+- `Qwen3.8-27B` 权重未下载，前端置灰不可选。
+- `Qwen4-35B-A3B` 走本机 Strata 引擎（`D:\Strata`，模型 `D:\Strata\models\qwen4-35b-a3b`），默认 256K 上下文，另有 16K/128K 可选；体积大、可能吃满 CPU，按需手动启动。
+- 「工具模式」默认开启：后端调模型前会按当前上下文的 70% 做 harness 式压缩（把较早对话压成一条「前情摘要」，保留 system 与最近 6 条），避免越界报错。
+- 宿主代理也可直接调试：`GET http://127.0.0.1:8765/status`、`/gpu`；`POST /start`、`/stop`、`/auto-unload`。
 
 ## 3. 端口与目录
 

@@ -290,7 +290,7 @@ def _shot_cast(raw, names: list[str]) -> list[str]:
 
 
 def normalize_shots(items, story: str, requested: int, aspect_default: str,
-                    entity_names: list[str] | None = None) -> list[dict]:
+                    entity_names: list[str] | None = None, limit: int = 8) -> list[dict]:
     names = list(entity_names or [])
     out: list[dict] = []
     if isinstance(items, list):
@@ -312,7 +312,7 @@ def normalize_shots(items, story: str, requested: int, aspect_default: str,
                 "aspect": aspect or aspect_default,
                 "cast": _shot_cast(raw, names),
             })
-            if len(out) >= 8:
+            if len(out) >= limit:
                 break
     if requested and requested > 0:
         out = out[:requested]
@@ -446,6 +446,7 @@ def _decode_row(row, detail: bool = True) -> dict:
         "id": row["id"],
         "title": row["title"],
         "status": row["status"],
+        "kind": row.get("kind") or "quick",
         "project_id": row.get("project_id"),
         "error": row.get("error") or "",
         "created_at": row["created_at"],
@@ -511,6 +512,8 @@ def _update_run(run_id: str, **fields) -> None:
 
 def reconcile_stale() -> None:
     """后端重启后，之前停在 generating 的任务不会再有线程推进，标成错误避免前端一直轮询。"""
+    from . import film
+    film.reconcile_stale()
     with QUICK_LOCK:
         running = set(QUICK_RUNNING)
     with db.connect() as conn:
@@ -527,6 +530,9 @@ def create_run(story: str, title: str, shots: int | None, profile: str | None, c
     story = (story or "").strip()
     if not story:
         raise ValueError("先写点故事")
+    from . import film
+    if film.has_planning():
+        raise ValueError("有长片正在规划分镜，等它结束再规划短片")
     plan, shot_list, info = generate_plan(story, title, shots, profile, context)
     run_id = uuid.uuid4().hex[:12]
     t = db.now()
@@ -547,9 +553,11 @@ def list_runs() -> list[dict]:
     with db.connect() as conn:
         rows = conn.execute("SELECT * FROM quick_runs ORDER BY created_at DESC, rowid DESC LIMIT 60").fetchall()
     items = [_decode_row(dict(r), detail=False) for r in rows]
+    from . import film
     with QUICK_LOCK:
         for it in items:
-            it["running"] = it["id"] in QUICK_RUNNING
+            it["running"] = it["id"] in QUICK_RUNNING or (
+                it.get("kind") == "film" and film.is_busy(it["id"]))
     return items
 
 
@@ -581,7 +589,11 @@ def get_run(run_id: str) -> dict:
     run = _decode_row(row, detail=True)
     run = _settle_ref_status(run)
     with QUICK_LOCK:
-        run["running"] = run_id in QUICK_RUNNING
+        running = run_id in QUICK_RUNNING
+    if run.get("kind") == "film" and not running:
+        from . import film
+        running = film.is_busy(run_id)
+    run["running"] = running
     return run
 
 
@@ -646,6 +658,12 @@ def delete_run(run_id: str) -> dict:
         progress = json.loads(row.get("progress_json") or "{}")
     except ValueError:
         progress = {}
+    if (row.get("kind") or "quick") == "film":
+        try:
+            from . import film
+            film.cancel_run(run_id)
+        except Exception:  # noqa: BLE001
+            pass
     if was_running:
         for job in progress.get("jobs") or []:
             if job.get("id"):
@@ -1581,6 +1599,9 @@ def start_video(run_id: str, release_after: bool | None = None) -> dict:
         raise ValueError("先给这些角色确定参考图（上传或生成后点确认）再生成视频：" + "、".join(missing))
     if _ref_busy(run_id):
         raise ValueError("参考图还在生成中，等它结束或先取消再生成视频")
+    from . import film
+    if film.has_planning():
+        raise ValueError("有长片正在规划分镜，等它结束再生成视频")
     with QUICK_LOCK:
         if run_id in QUICK_RUNNING:
             raise ValueError("这个任务正在生成视频")

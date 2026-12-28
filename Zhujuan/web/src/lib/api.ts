@@ -149,10 +149,21 @@ export interface QuickEntity {
   name: string; kind: 'character' | 'place' | 'item' | 'faction' | string; card: QuickCard;
   visual_prompt?: string; refs?: QuickRef[]; cast_id?: string; ref_status?: QuickRefStatus
 }
+export interface QuickChapter {
+  index: number; title: string; summary?: string; target_seconds?: number;
+  shots_planned?: boolean; shot_count?: number; error?: string; status?: string;
+  library_id?: { library_id?: string; day?: string; run?: string } | null
+}
 export interface QuickRelation { from: string; to: string; kind: string; note?: string }
-export interface QuickPlan { title: string; synopsis?: string; entities: QuickEntity[]; relations: QuickRelation[] }
+export interface QuickPlan {
+  title: string; synopsis?: string; entities: QuickEntity[]; relations: QuickRelation[];
+  chapters?: QuickChapter[]; target_seconds?: number; chapter_seconds?: number;
+  outline_done?: boolean; plan_error?: string
+}
 export interface QuickShot {
-  index: number; title: string; prompt: string; seconds: number; aspect: string; cast?: string[]
+  index: number; title: string; prompt: string; seconds: number; aspect: string; cast?: string[];
+  chapter?: number; status?: string; library_id?: string | null; error?: string | null;
+  job_id?: string | null
 }
 export interface QuickJobRow {
   index: number; kind: string; id?: string | null; title?: string; seconds?: number | null;
@@ -162,19 +173,23 @@ export interface QuickJobRow {
 export interface QuickProgress {
   stage?: string; message?: string; fraction?: number; elapsed_seconds?: number;
   remaining_seconds?: number | null; started_at?: string; phase?: string | null;
-  jobs?: QuickJobRow[]; final_id?: string; job_ids?: string[]
+  jobs?: QuickJobRow[]; final_id?: string; job_ids?: string[]; active_ids?: string[]
+}
+export interface FilmConfig {
+  ok: boolean; default_seconds: number; max_seconds: number; chapter_seconds: number;
+  chapter_min_seconds: number; chapter_max_seconds: number; min_target_seconds: number
 }
 export interface QuickVideo {
   library_id: string; day: string; run: string; video?: { file?: string; url?: string };
   seconds?: number | null; width?: number | null; height?: number | null; frames?: number | null; has_audio?: boolean
 }
 export interface QuickRun {
-  id: string; title: string; status: string; project_id?: number | null; error?: string;
+  id: string; title: string; status: string; kind?: string; project_id?: number | null; error?: string;
   created_at: string; updated_at: string; story_preview?: string; shot_count?: number;
   entity_count?: number; video?: QuickVideo | null; stage?: string; fraction?: number; running?: boolean
 }
 export interface QuickRunDetail {
-  id: string; title: string; story: string; status: string; project_id?: number | null; error?: string;
+  id: string; title: string; story: string; status: string; kind?: string; project_id?: number | null; error?: string;
   created_at: string; updated_at: string; plan: QuickPlan; shots: QuickShot[];
   video?: QuickVideo | null; progress?: QuickProgress; log?: string; running?: boolean
 }

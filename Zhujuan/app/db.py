@@ -11,7 +11,7 @@ from .config import DB_PATH, ensure_dirs
 
 _lock = threading.RLock()
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 MIGRATIONS = [
     """
@@ -113,6 +113,9 @@ MIGRATIONS = [
         updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_quick_runs_created ON quick_runs(created_at DESC);
+    """,
+    """
+    ALTER TABLE quick_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'quick';
     """,
 ]
 

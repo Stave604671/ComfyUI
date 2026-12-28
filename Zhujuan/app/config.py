@@ -88,6 +88,9 @@ DEFAULT_SETTINGS = {
         "demo_height": 288,
         "demo_seconds": 1.625,
         "release_after": True,
+        "film_seconds": 1800,
+        "film_max_seconds": 1800,
+        "chapter_seconds": 120,
     },
 }
 

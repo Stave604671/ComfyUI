@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import backup, config, db, quick
+from . import backup, config, db, film, quick
 from .routers import books, model, settings, system, video
 from .routers import quick as quick_router
 
@@ -18,6 +18,7 @@ async def lifespan(app: FastAPI):
     config.ensure_dirs()
     db.init_db()
     quick.reconcile_stale()
+    film.reconcile_stale()
     backup.maybe_import_on_startup()
     yield
 

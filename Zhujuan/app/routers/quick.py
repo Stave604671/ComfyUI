@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import quick
+from .. import film, quick
 from ..freevideo import VideoError
 
 router = APIRouter(prefix="/quick", tags=["quick"])
@@ -15,6 +15,11 @@ def quick_list():
     return {"items": quick.list_runs()}
 
 
+@router.get("/film/config")
+def quick_film_config():
+    return {"ok": True, **film.film_config()}
+
+
 @router.post("/plan")
 def quick_plan(payload: dict | None = None):
     body = payload or {}
@@ -22,21 +27,31 @@ def quick_plan(payload: dict | None = None):
     if not story:
         raise ValueError("先写点故事")
     title = str(body.get("title") or "").strip()
+    mode = str(body.get("mode") or "quick").strip()
+    if mode == "film":
+        try:
+            return film.create_film_run(story, title, body.get("target_seconds"), body.get("profile") or None,
+                                        _opt_int(body.get("context")))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
     shots = body.get("shots")
     try:
         shots = int(shots) if shots is not None else None
     except (TypeError, ValueError):
         shots = None
     profile = body.get("profile") or None
-    context = body.get("context")
-    try:
-        context = int(context) if context is not None else None
-    except (TypeError, ValueError):
-        context = None
+    context = _opt_int(body.get("context"))
     try:
         return quick.create_run(story, title, shots, profile, context)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+def _opt_int(value) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 @router.get("/{run_id}")
@@ -49,8 +64,22 @@ def quick_detail(run_id: str):
 
 @router.put("/{run_id}")
 def quick_update(run_id: str, payload: dict | None = None):
+    row = quick._get_row(run_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="快速生成记录不存在")
     try:
+        if (row.get("kind") or "quick") == "film":
+            return film.save_film_edits(run_id, payload or {})
         return quick.save_edits(run_id, payload or {})
+    except KeyError:
+        raise HTTPException(status_code=404, detail="快速生成记录不存在")
+
+
+@router.post("/{run_id}/plan/continue")
+def quick_plan_continue(run_id: str, payload: dict | None = None):
+    body = payload or {}
+    try:
+        return film.resume_plan(run_id, body.get("profile") or None, _opt_int(body.get("context")))
     except KeyError:
         raise HTTPException(status_code=404, detail="快速生成记录不存在")
 
@@ -67,7 +96,12 @@ def quick_delete(run_id: str):
 def quick_video(run_id: str, payload: dict | None = None):
     body = payload or {}
     release_after = body.get("release_after")
+    row = quick._get_row(run_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="快速生成记录不存在")
     try:
+        if (row.get("kind") or "quick") == "film":
+            return film.start_film_video(run_id, None if release_after is None else bool(release_after))
         return quick.start_video(run_id, None if release_after is None else bool(release_after))
     except KeyError:
         raise HTTPException(status_code=404, detail="快速生成记录不存在")

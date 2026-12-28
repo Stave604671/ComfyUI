@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import backup, config, db, quick
-from .routers import books, model, quick, settings, system, video
+from .routers import books, model, settings, system, video
+from .routers import quick as quick_router
 
 
 @asynccontextmanager
@@ -37,7 +38,7 @@ app.include_router(books.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(model.router, prefix="/api")
 app.include_router(video.router, prefix="/api")
-app.include_router(quick.router, prefix="/api")
+app.include_router(quick_router.router, prefix="/api")
 
 
 @app.exception_handler(ValueError)
